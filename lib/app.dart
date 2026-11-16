@@ -28,6 +28,7 @@ import 'services/location_service.dart';
 import 'services/maplov_repository.dart';
 import 'services/purchase_service.dart';
 import 'services/reference_selfie_image.dart';
+import 'services/usage_analytics_service.dart';
 import 'shared/theme/app_colors.dart';
 
 export 'models/user_profile.dart';
@@ -291,6 +292,7 @@ class _MapLoveAppState extends State<MapLoveApp> with WidgetsBindingObserver {
         _startPresence();
       } else if (event == MapLovAuthEvent.signedOut) {
         _presenceHeartbeat?.cancel();
+        UsageAnalyticsService.instance.stop();
         _emailReminderShownForSession = false;
       }
       if (event == MapLovAuthEvent.signedIn ||
@@ -345,11 +347,12 @@ class _MapLoveAppState extends State<MapLoveApp> with WidgetsBindingObserver {
 
   void _startPresence() {
     _presenceHeartbeat?.cancel();
+    UsageAnalyticsService.instance.start();
     unawaited(MapLovRepository.instance.setPresence(true));
-    _presenceHeartbeat = Timer.periodic(
-      const Duration(minutes: 1),
-      (_) => unawaited(MapLovRepository.instance.setPresence(true)),
-    );
+    _presenceHeartbeat = Timer.periodic(const Duration(minutes: 1), (_) {
+      UsageAnalyticsService.instance.heartbeat();
+      unawaited(MapLovRepository.instance.setPresence(true));
+    });
   }
 
   @override
@@ -361,6 +364,7 @@ class _MapLoveAppState extends State<MapLoveApp> with WidgetsBindingObserver {
         state == AppLifecycleState.detached ||
         state == AppLifecycleState.hidden) {
       _presenceHeartbeat?.cancel();
+      UsageAnalyticsService.instance.stop();
       unawaited(MapLovRepository.instance.setPresence(false));
     }
   }
@@ -369,6 +373,7 @@ class _MapLoveAppState extends State<MapLoveApp> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _presenceHeartbeat?.cancel();
+    UsageAnalyticsService.instance.stop();
     unawaited(MapLovRepository.instance.setPresence(false));
     _authSubscription?.cancel();
     super.dispose();

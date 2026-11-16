@@ -660,8 +660,81 @@ class _AdminPromotionsScreenState extends State<AdminPromotionsScreen> {
   );
 }
 
-class AdminStatisticsScreen extends StatelessWidget {
+class AdminStatisticsScreen extends StatefulWidget {
   const AdminStatisticsScreen({super.key});
+
+  @override
+  State<AdminStatisticsScreen> createState() => _AdminStatisticsScreenState();
+}
+
+class _AdminStatisticsScreenState extends State<AdminStatisticsScreen> {
+  String _period = '24h';
+  DateTime? _selectedMonth;
+  late Future<Map<String, int>> _usage;
+
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  void _reload() {
+    final now = DateTime.now();
+    final (start, end) = switch (_period) {
+      '7d' => (now.subtract(const Duration(days: 7)), now),
+      '30d' => (now.subtract(const Duration(days: 30)), now),
+      'month' => (
+        DateTime(_selectedMonth!.year, _selectedMonth!.month),
+        DateTime(_selectedMonth!.year, _selectedMonth!.month + 1),
+      ),
+      _ => (now.subtract(const Duration(hours: 24)), now),
+    };
+    _usage = MapLovRepository.instance.adminUsageStatistics(
+      start,
+      end.isAfter(now) ? now : end,
+    );
+  }
+
+  Future<void> _chooseMonth() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedMonth ?? now,
+      firstDate: DateTime(2020),
+      lastDate: now,
+      initialDatePickerMode: DatePickerMode.year,
+      helpText: Localizations.localeOf(context).languageCode == 'fr'
+          ? 'Choisir un mois'
+          : 'Choose a month',
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _selectedMonth = picked;
+      _period = 'month';
+      _reload();
+    });
+  }
+
+  String _duration(int seconds) {
+    final minutes = (seconds / 60).round();
+    if (minutes < 60) return '$minutes min';
+    return '${minutes ~/ 60} h ${minutes % 60} min';
+  }
+
+  Widget _usageMetric(String title, String value, String detail) => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 6),
+          Text(value, style: Theme.of(context).textTheme.headlineMedium),
+          Text(detail, style: const TextStyle(color: AppColors.grayText)),
+        ],
+      ),
+    ),
+  );
 
   static const _labels = {
     'users': 'Users',
@@ -675,38 +748,171 @@ class AdminStatisticsScreen extends StatelessWidget {
   };
 
   @override
-  Widget build(BuildContext context) => _AppPage(
-    title: 'Statistics',
-    children: [
-      FutureBuilder<Map<String, int>>(
-        future: MapLovRepository.instance.adminDashboardStatistics(),
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snapshot.hasError) {
-            return Text('Unable to load statistics: ${snapshot.error}');
-          }
-          final values = snapshot.data ?? const {};
-          return GridView.count(
-            crossAxisCount: 2,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            childAspectRatio: 1,
-            children: _labels.entries
-                .map(
-                  (entry) => _AdminMetric(
-                    entry.value,
-                    '${values[entry.key] ?? 0}',
-                    Icons.analytics_outlined,
+  Widget build(BuildContext context) {
+    final fr = Localizations.localeOf(context).languageCode == 'fr';
+    return _AppPage(
+      title: fr ? 'Statistiques' : 'Statistics',
+      children: [
+        Text(
+          fr ? 'Inscriptions et activité' : 'Registration and activity',
+          style: Theme.of(context).textTheme.titleLarge,
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final (value, label) in [
+              ('24h', '24 h'),
+              ('7d', fr ? '7 jours' : '7 days'),
+              ('30d', fr ? '30 jours' : '30 days'),
+            ])
+              ChoiceChip(
+                label: Text(label),
+                selected: _period == value,
+                onSelected: (_) => setState(() {
+                  _period = value;
+                  _reload();
+                }),
+              ),
+            ActionChip(
+              label: Text(
+                _period == 'month' && _selectedMonth != null
+                    ? DateFormat.yMMMM(fr ? 'fr' : 'en').format(_selectedMonth!)
+                    : fr
+                    ? 'Choisir un mois'
+                    : 'Choose a month',
+              ),
+              onPressed: _chooseMonth,
+            ),
+            IconButton(
+              tooltip: fr ? 'Actualiser' : 'Refresh',
+              onPressed: () => setState(_reload),
+              icon: const Icon(Icons.refresh),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        FutureBuilder<Map<String, int>>(
+          future: _usage,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            if (snapshot.hasError) {
+              return Text(
+                fr
+                    ? 'Statistiques indisponibles : ${snapshot.error}'
+                    : 'Statistics unavailable: ${snapshot.error}',
+              );
+            }
+            final values = snapshot.data ?? const <String, int>{};
+            return Column(
+              children: [
+                _usageMetric(
+                  fr ? 'Comptes terminés' : 'Completed accounts',
+                  '${values['completed_accounts'] ?? 0}',
+                  fr
+                      ? 'Comptes actifs admissibles, au total'
+                      : 'Eligible active accounts, all time',
+                ),
+                _usageMetric(
+                  fr
+                      ? 'Inscriptions terminées pendant la période'
+                      : 'Registrations completed in this period',
+                  '${values['completed_in_period'] ?? 0}',
+                  fr
+                      ? 'Par date de fin du profil'
+                      : 'By profile completion date',
+                ),
+                _usageMetric(
+                  fr ? 'Utilisateurs actifs' : 'Active users',
+                  '${values['active_users'] ?? 0}',
+                  fr
+                      ? 'Comptes ayant ouvert l’application pendant la période'
+                      : 'Accounts that opened the app during this period',
+                ),
+                _usageMetric(
+                  fr ? 'Sessions ouvertes' : 'Sessions started',
+                  '${values['sessions'] ?? 0}',
+                  fr
+                      ? 'Ouvertures de l’application pendant la période'
+                      : 'App sessions started in this period',
+                ),
+                _usageMetric(
+                  fr ? 'Durée moyenne par session' : 'Average session duration',
+                  _duration(values['average_session_seconds'] ?? 0),
+                  fr
+                      ? 'Temps au premier plan mesuré pendant la période'
+                      : 'Foreground time measured in this period',
+                ),
+                _usageMetric(
+                  fr
+                      ? 'Durée moyenne par utilisateur actif'
+                      : 'Average time per active user',
+                  _duration(values['average_user_seconds'] ?? 0),
+                  fr
+                      ? 'Durée cumulée par utilisateur pendant la période'
+                      : 'Cumulative time per user in this period',
+                ),
+                _usageMetric(
+                  fr ? 'Premières ouvertures Android' : 'Android first opens',
+                  '${values['android_first_opens'] ?? 0}',
+                  fr
+                      ? 'Total conservé sur 13 mois : ${values['android_first_opens_total'] ?? 0}. Ce chiffre diffère des installations Play Store.'
+                      : 'Retained 13-month total: ${values['android_first_opens_total'] ?? 0}. This differs from Play Store installs.',
+                ),
+                TextButton.icon(
+                  onPressed: () =>
+                      launchUrl(Uri.parse('https://play.google.com/console/')),
+                  icon: const Icon(Icons.open_in_new),
+                  label: Text(
+                    fr
+                        ? 'Voir les installations officielles dans Play Console'
+                        : 'View official installs in Play Console',
                   ),
-                )
-                .toList(),
-          );
-        },
-      ),
-    ],
-  );
+                ),
+                Text(
+                  fr
+                      ? 'Le suivi commence après la mise à jour de l’application et de Supabase. Les périodes antérieures ne peuvent pas être reconstituées.'
+                      : 'Tracking begins after the app and Supabase update. Earlier periods cannot be reconstructed.',
+                  style: const TextStyle(color: AppColors.grayText),
+                ),
+              ],
+            );
+          },
+        ),
+        _SectionTitle(fr ? 'Autres totaux' : 'Other totals'),
+        FutureBuilder<Map<String, int>>(
+          future: MapLovRepository.instance.adminDashboardStatistics(),
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            if (snapshot.hasError) {
+              return Text('Unable to load statistics: ${snapshot.error}');
+            }
+            final values = snapshot.data ?? const {};
+            return GridView.count(
+              crossAxisCount: 2,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              childAspectRatio: 1,
+              children: _labels.entries
+                  .map(
+                    (entry) => _AdminMetric(
+                      entry.value,
+                      '${values[entry.key] ?? 0}',
+                      Icons.analytics_outlined,
+                    ),
+                  )
+                  .toList(),
+            );
+          },
+        ),
+      ],
+    );
+  }
 }
 
 class AdminGlobalNotificationsScreen extends StatefulWidget {

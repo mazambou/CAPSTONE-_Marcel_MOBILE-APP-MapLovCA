@@ -4069,6 +4069,22 @@ class MapLovRepository {
     return map.map((key, value) => MapEntry(key, (value as num).toInt()));
   }
 
+  Future<Map<String, int>> adminUsageStatistics(
+    DateTime start,
+    DateTime end,
+  ) async {
+    if (!isLive) return const {};
+    final value = await _client!.rpc(
+      'admin_usage_statistics',
+      params: {
+        'start_at': start.toUtc().toIso8601String(),
+        'end_at': end.toUtc().toIso8601String(),
+      },
+    );
+    final map = Map<String, dynamic>.from(value as Map);
+    return map.map((key, value) => MapEntry(key, (value as num).toInt()));
+  }
+
   Future<int> sendGlobalNotification(String title, String body) async {
     if (!isLive) return 0;
     final result = await _client!.rpc(

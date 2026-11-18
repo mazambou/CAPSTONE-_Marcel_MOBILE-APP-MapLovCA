@@ -11,10 +11,15 @@ import '../models/user_profile.dart';
 import 'auth_service.dart';
 
 class FaceVerificationException implements Exception {
-  const FaceVerificationException(this.code, this.message);
+  const FaceVerificationException(
+    this.code,
+    this.message, {
+    this.rejectedPhotoIds = const [],
+  });
 
   final String code;
   final String message;
+  final List<String> rejectedPhotoIds;
 
   bool get rejectsRegistration => code == 'duplicate_account_detected';
 
@@ -843,8 +848,47 @@ class MapLovRepository {
         }
       }
     }
+    final photoIds = <String>{};
+    for (final item in items) {
+      for (final key in const ['primary_photo', 'popular_photo']) {
+        final photoId = (item[key] as Map?)?['id'] as String?;
+        if (photoId != null) photoIds.add(photoId);
+      }
+    }
+    final verifiedByPhotoId = <String, bool>{};
+    if (photoIds.isNotEmpty) {
+      final states = await _client!
+          .from('profile_photos')
+          .select('id, is_verified')
+          .inFilter('id', photoIds.toList());
+      for (final state in states) {
+        verifiedByPhotoId[state['id'] as String] = state['is_verified'] == true;
+      }
+    }
+    final faceVerifiedByProfileId = <String, bool>{};
+    final profileIds = items
+        .map((item) => item['id'] as String?)
+        .whereType<String>()
+        .toSet();
+    if (profileIds.isNotEmpty) {
+      final states = await _client!
+          .from('profiles')
+          .select('id, face_verified_at')
+          .inFilter('id', profileIds.toList());
+      for (final state in states) {
+        faceVerifiedByProfileId[state['id'] as String] =
+            state['face_verified_at'] != null;
+      }
+    }
     final profiles = items
-        .map((item) => _profileFromDiscoverItem(item, signedByPath))
+        .map(
+          (item) => _profileFromDiscoverItem(
+            item,
+            signedByPath,
+            verifiedByPhotoId,
+            faceVerifiedByProfileId,
+          ),
+        )
         .toList(growable: false);
     final hasMore = rows.firstOrNull?['has_more'] as bool? ?? false;
     final nextCursor = hasMore && rows.isNotEmpty
@@ -1296,6 +1340,18 @@ class MapLovRepository {
     return ready;
   }
 
+  Future<bool> hasAcceptedPrimaryPhoto() async {
+    if (!isLive) return true;
+    final rows = await _client!
+        .from('profile_photos')
+        .select('id')
+        .eq('user_id', currentUserId!)
+        .eq('is_primary', true)
+        .eq('moderation_status', 'visible')
+        .limit(1);
+    return rows.isNotEmpty;
+  }
+
   Future<Map<String, dynamic>?> myProfileDetails() async {
     if (!isLive) return null;
     return _client!
@@ -1634,7 +1690,7 @@ class MapLovRepository {
           path,
           bytes,
           fileOptions: FileOptions(
-            upsert: true,
+            upsert: false,
             contentType: _faceImageContentType(extension),
           ),
         );
@@ -1660,7 +1716,13 @@ class MapLovRepository {
 
   Future<bool> hasAccountVerification() async {
     if (!isLive) return true;
-    final result = await _client!.rpc('has_my_account_verification');
+    final result = await _client!.rpc('has_my_optional_photo_eligibility');
+    return result == true;
+  }
+
+  Future<bool> isProfileSelfieRequired() async {
+    if (!isLive) return false;
+    final result = await _client!.rpc('is_profile_selfie_required');
     return result == true;
   }
 
@@ -1803,6 +1865,9 @@ class MapLovRepository {
         body['code'] as String? ?? 'face_verification_failed',
         body['message'] as String? ??
             'The face verification service is unavailable.',
+        rejectedPhotoIds: List<String>.from(
+          body['rejectedPhotoIds'] as List? ?? const [],
+        ),
       );
     }
   }
@@ -3909,7 +3974,9 @@ class MapLovRepository {
     return List<Map<String, dynamic>>.from(
       await _client!
           .from('profiles')
-          .select('id, first_name, city, role, status, created_at')
+          .select(
+            'id, first_name, city, role, status, profile_completed_at, created_at',
+          )
           .order('created_at', ascending: false),
     );
   }
@@ -3939,7 +4006,7 @@ class MapLovRepository {
 
   Future<List<Map<String, dynamic>>> adminPhotos() async {
     if (!isLive) return [];
-    return List<Map<String, dynamic>>.from(
+    final rows = List<Map<String, dynamic>>.from(
       await _client!
           .from('profile_photos')
           .select(
@@ -3949,6 +4016,21 @@ class MapLovRepository {
           .order('created_at', ascending: false)
           .limit(300),
     );
+    return Future.wait(
+      rows.map((row) async {
+        final photo = Map<String, dynamic>.from(row);
+        photo['url'] = await _signedUrl(
+          'profile-media',
+          row['storage_path'] as String,
+        );
+        return photo;
+      }),
+    );
+  }
+
+  Future<bool> myProfileUnderReview() async {
+    if (!isLive) return false;
+    return await _client!.rpc('my_profile_under_review') as bool? ?? false;
   }
 
   Future<void> adminVerifyPhoto(String photoId) async {
@@ -4593,6 +4675,8 @@ class MapLovRepository {
   UserProfile _profileFromDiscoverItem(
     Map<String, dynamic> row,
     Map<String, String> signedByPath,
+    Map<String, bool> verifiedByPhotoId,
+    Map<String, bool> faceVerifiedByProfileId,
   ) {
     final primary = Map<String, dynamic>.from(
       row['primary_photo'] as Map? ?? const <String, dynamic>{},
@@ -4607,6 +4691,9 @@ class MapLovRepository {
     }
     final photoUrls = <String>[primaryUrl];
     final photoIds = <String>[primary['id'] as String];
+    final photoVerifiedFlags = <bool>[
+      verifiedByPhotoId[primary['id'] as String] ?? false,
+    ];
     final likeCounts = <int>[(primary['likes'] as num?)?.toInt() ?? 0];
     final superLikeCounts = <int>[
       (primary['super_likes'] as num?)?.toInt() ?? 0,
@@ -4623,6 +4710,7 @@ class MapLovRepository {
         popularUrl != null) {
       photoUrls.add(popularUrl);
       photoIds.add(popularId);
+      photoVerifiedFlags.add(verifiedByPhotoId[popularId] ?? false);
       likeCounts.add((popular['likes'] as num?)?.toInt() ?? 0);
       superLikeCounts.add((popular['super_likes'] as num?)?.toInt() ?? 0);
       commentCounts.add((popular['comments'] as num?)?.toInt() ?? 0);
@@ -4663,6 +4751,7 @@ class MapLovRepository {
       imagePath: primaryUrl,
       photoUrls: photoUrls,
       photoIds: photoIds,
+      photoVerifiedFlags: photoVerifiedFlags,
       photoLikeCounts: likeCounts,
       photoSuperLikeCounts: superLikeCounts,
       photoCommentCounts: commentCounts,
@@ -4676,6 +4765,7 @@ class MapLovRepository {
       isNew: row['is_new'] as bool? ?? false,
       bio: row['bio'] as String? ?? '',
       isVerified: row['is_verified'] as bool? ?? false,
+      isFaceVerified: faceVerifiedByProfileId[row['id'] as String] ?? false,
       isVip: row['is_vip'] as bool? ?? false,
       gender: row['gender'] as String? ?? '',
       languages: List<String>.from(row['spoken_languages'] ?? const []),
@@ -4720,7 +4810,7 @@ class MapLovRepository {
     final photos = await _client!
         .from('profile_photos')
         .select(
-          'id, storage_path, is_primary, created_at, photo_likes(count), '
+          'id, storage_path, is_primary, is_verified, created_at, photo_likes(count), '
           'photo_super_likes(count), photo_comments(count)',
         )
         .eq('user_id', id)
@@ -4729,12 +4819,14 @@ class MapLovRepository {
         .order('display_order');
     final urls = <String>[];
     final photoIds = <String>[];
+    final photoVerifiedFlags = <bool>[];
     final likeCounts = <int>[];
     final superLikeCounts = <int>[];
     final commentCounts = <int>[];
     final photoCreatedAts = <DateTime?>[];
     for (final photo in photos) {
       photoIds.add(photo['id'] as String);
+      photoVerifiedFlags.add(photo['is_verified'] == true);
       likeCounts.add(_embeddedCount(photo['photo_likes']));
       superLikeCounts.add(_embeddedCount(photo['photo_super_likes']));
       commentCounts.add(_embeddedCount(photo['photo_comments']));
@@ -4789,6 +4881,7 @@ class MapLovRepository {
       imagePath: urls.isEmpty ? '' : urls.first,
       photoUrls: urls,
       photoIds: photoIds,
+      photoVerifiedFlags: photoVerifiedFlags,
       photoLikeCounts: likeCounts,
       photoSuperLikeCounts: superLikeCounts,
       photoCommentCounts: commentCounts,
@@ -4801,6 +4894,7 @@ class MapLovRepository {
           createdAt?.isAfter(now.subtract(const Duration(days: 28))) ?? false,
       bio: row['bio'] as String? ?? '',
       isVerified: row['is_verified'] as bool? ?? false,
+      isFaceVerified: row['face_verified_at'] != null,
       isVip: isVip,
       gender: row['gender'] as String? ?? '',
       languages: List<String>.from(row['spoken_languages'] ?? const []),
@@ -4879,6 +4973,7 @@ class MapLovRepository {
     imagePath: value.imagePath,
     photoUrls: value.photoUrls,
     photoIds: value.photoIds,
+    photoVerifiedFlags: value.photoVerifiedFlags,
     photoLikeCounts: value.photoLikeCounts,
     photoSuperLikeCounts: value.photoSuperLikeCounts,
     photoCommentCounts: value.photoCommentCounts,
@@ -4890,6 +4985,7 @@ class MapLovRepository {
     isNew: value.isNew,
     bio: value.bio,
     isVerified: value.isVerified,
+    isFaceVerified: value.isFaceVerified,
     isVip: value.isVip,
     gender: value.gender,
     languages: value.languages,

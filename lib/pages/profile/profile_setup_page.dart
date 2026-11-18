@@ -72,11 +72,11 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   late Future<List<Map<String, dynamic>>> photos;
   Uint8List? pendingProfilePhoto;
   bool profilePhotoReady = false;
-  bool profilePhotoRequirementShown = false;
   bool uploadingPhoto = false;
   bool faceReferenceReady = !MapLovRepository.instance.isLive;
   bool accountVerificationReady = !MapLovRepository.instance.isLive;
-  bool useAccountVerification = false;
+  bool useAccountVerification = true;
+  bool selfieRequired = false;
   bool loadingFaceReference = MapLovRepository.instance.isLive;
   bool enrollingFaceReference = false;
 
@@ -113,22 +113,19 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     return loaded;
   }
 
-  void _showProfilePhotoRequired() {
-    if (!mounted) return;
-    setState(() => profilePhotoRequirementShown = true);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          context.tr(
-            'A real profile photo is required before you can continue.',
-          ),
-        ),
-      ),
-    );
-  }
-
   Future<void> _loadFaceReference() async {
     final repository = MapLovRepository.instance;
+    try {
+      final required = await repository.isProfileSelfieRequired();
+      if (mounted) {
+        setState(() {
+          selfieRequired = required;
+          if (required) useAccountVerification = false;
+        });
+      }
+    } catch (_) {
+      // Keep the optional route until the server returns its current policy.
+    }
     try {
       final ready = await repository.hasFaceReference();
       if (mounted) setState(() => faceReferenceReady = ready);
@@ -313,21 +310,18 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       if (detectedQuebec) {
         final confirmedRegion = await MapLovRepository.instance
             .verifyQuebecResidence();
-        if (confirmedRegion) {
-          try {
-            accountReady = await MapLovRepository.instance
-                .hasAccountVerification();
-          } catch (_) {
-            // The account-check route must not block GPS residence detection.
-          }
-        }
+        if (!confirmedRegion) accountReady = false;
+      }
+      try {
+        accountReady = await MapLovRepository.instance.hasAccountVerification();
+      } catch (_) {
+        // The photo eligibility check must not block GPS residence detection.
       }
       if (!mounted) return;
       setState(() {
         accountVerificationReady = accountReady;
         residenceIsQuebec = detectedQuebec && accountReady;
         residenceCountry = country;
-        if (!residenceIsQuebec) useAccountVerification = false;
         residenceRegion = selectedRegion;
         residenceRegionOther.text = selectedRegion == 'Other region'
             ? detected.region
@@ -458,12 +452,11 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       setState(() {
         pendingProfilePhoto = bytes;
         uploadingPhoto = true;
-        profilePhotoRequirementShown = false;
       });
       final photoId = await MapLovRepository.instance.uploadProfilePhoto(
         bytes: bytes,
         extension: photo.name.split('.').last.toLowerCase(),
-        withoutBiometrics: useAccountVerification,
+        withoutBiometrics: !faceReferenceReady,
       );
       if (photoId != null) {
         await MapLovRepository.instance.setPrimaryPhoto(photoId);
@@ -552,14 +545,31 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   }
 
   Future<void> _continue() async {
+    if (MapLovRepository.instance.isLive) {
+      try {
+        selfieRequired = await MapLovRepository.instance
+            .isProfileSelfieRequired();
+      } catch (_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Unable to check verification requirements. Try again.',
+            ),
+          ),
+        );
+        return;
+      }
+      if (!mounted) return;
+    }
     if (!const {'Woman', 'Man', 'Non-binary'}.contains(gender)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Choose your gender to continue.')),
       );
       return;
     }
-    if (!faceReferenceReady &&
-        !useAccountVerification &&
+    if (selfieRequired &&
+        !faceReferenceReady &&
         MapLovRepository.instance.isLive) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -568,22 +578,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       );
       return;
     }
-    if (useAccountVerification &&
-        !accountVerificationReady &&
-        MapLovRepository.instance.isLive) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            context.tr(
-              'Verify your email or SMS registration, phone and residence first.',
-            ),
-          ),
-        ),
-      );
-      return;
-    }
-    if (!profilePhotoReady || uploadingPhoto) {
-      _showProfilePhotoRequired();
+    if (uploadingPhoto) {
       return;
     }
     if (MapLovRepository.instance.isLive && !residenceDetected) {
@@ -655,182 +650,168 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: profilePhotoReady,
-    onPopInvokedWithResult: (didPop, _) {
-      if (!didPop) _showProfilePhotoRequired();
-    },
+    canPop: true,
     child: _AppPage(
       title: 'Create your profile',
       children: [
         const LinearProgressIndicator(value: 0.35),
         const SizedBox(height: 22),
-        Card(
-          key: const Key('private_reference_selfie'),
-          color: faceReferenceReady || useAccountVerification
-              ? Colors.green.shade50
-              : AppColors.palePink,
-          child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 25,
-                      backgroundColor:
-                          faceReferenceReady || useAccountVerification
-                          ? Colors.green.shade100
-                          : AppColors.blush,
-                      child: Icon(
-                        faceReferenceReady
-                            ? Icons.verified_user_outlined
-                            : useAccountVerification
-                            ? Icons.mark_email_read_outlined
-                            : Icons.face_retouching_natural_outlined,
-                        color: faceReferenceReady || useAccountVerification
-                            ? Colors.green.shade700
-                            : AppColors.coral,
-                        size: 29,
-                      ),
-                    ),
-                    const SizedBox(width: 13),
-                    Expanded(
-                      child: Text(
-                        context.tr(
-                          faceReferenceReady
-                              ? 'Identity selfie verified'
-                              : useAccountVerification
-                              ? 'Account checks without facial recognition'
-                              : 'Verify your identity with a private selfie',
-                        ),
-                        style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                    ),
-                    if (faceReferenceReady ||
-                        (useAccountVerification && accountVerificationReady))
-                      const Icon(Icons.check_circle, color: Colors.green),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  context.tr(
-                    faceReferenceReady
-                        ? 'Your reference selfie is verified, kept private and never displayed on your profile.'
-                        : useAccountVerification
-                        ? 'MapLov checks your verified email or SMS registration, phone and residence. Your public profile photo is not face matched or labeled face verified.'
-                        : 'Take one clear, front-facing selfie. MapLov keeps it private, compares it with existing private reference selfies to prevent duplicate accounts, and uses it to confirm your profile photos. It never appears on your profile.',
-                  ),
-                  style: const TextStyle(
-                    color: AppColors.grayText,
-                    height: 1.35,
-                  ),
-                ),
-                if (!faceReferenceReady && !useAccountVerification) ...[
-                  const SizedBox(height: 12),
-                  const Row(
+        if (selfieRequired)
+          Card(
+            key: const Key('private_reference_selfie'),
+            color: faceReferenceReady || useAccountVerification
+                ? Colors.green.shade50
+                : AppColors.palePink,
+            child: Padding(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
                     children: [
-                      Icon(
-                        Icons.lock_outline,
-                        size: 18,
-                        color: AppColors.coral,
+                      CircleAvatar(
+                        radius: 25,
+                        backgroundColor:
+                            faceReferenceReady || useAccountVerification
+                            ? Colors.green.shade100
+                            : AppColors.blush,
+                        child: Icon(
+                          faceReferenceReady
+                              ? Icons.verified_user_outlined
+                              : useAccountVerification
+                              ? Icons.mark_email_read_outlined
+                              : Icons.face_retouching_natural_outlined,
+                          color: faceReferenceReady || useAccountVerification
+                              ? Colors.green.shade700
+                              : AppColors.coral,
+                          size: 29,
+                        ),
                       ),
-                      SizedBox(width: 7),
+                      const SizedBox(width: 13),
                       Expanded(
                         child: Text(
-                          'Private • Security verification only',
-                          style: TextStyle(
-                            color: AppColors.coral,
-                            fontWeight: FontWeight.w700,
+                          context.tr(
+                            faceReferenceReady
+                                ? 'Identity selfie verified'
+                                : useAccountVerification
+                                ? 'Account checks without facial recognition'
+                                : 'Verify your identity with a private selfie',
+                          ),
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w900,
                           ),
                         ),
                       ),
+                      if (faceReferenceReady ||
+                          (useAccountVerification && accountVerificationReady))
+                        const Icon(Icons.check_circle, color: Colors.green),
                     ],
                   ),
-                ],
-                const SizedBox(height: 16),
-                if (loadingFaceReference || enrollingFaceReference)
-                  const Center(
-                    child: SizedBox.square(
-                      dimension: 28,
-                      child: CircularProgressIndicator(strokeWidth: 2.5),
+                  const SizedBox(height: 14),
+                  Text(
+                    context.tr(
+                      faceReferenceReady
+                          ? 'Your reference selfie is verified, kept private and never displayed on your profile.'
+                          : useAccountVerification
+                          ? 'MapLov checks your verified email or SMS registration, phone and residence. Your public profile photo is not face matched or labeled face verified.'
+                          : 'Take one clear, front-facing selfie. MapLov keeps it private, compares it with existing private reference selfies to prevent duplicate accounts, and uses it to confirm your profile photos. It never appears on your profile.',
                     ),
-                  )
-                else if (!faceReferenceReady && !useAccountVerification)
-                  FilledButton.icon(
-                    key: const Key('capture_reference_selfie'),
-                    onPressed: _captureReferenceSelfie,
-                    icon: const Icon(Icons.camera_alt_outlined),
-                    label: const Text('Take my private selfie'),
-                    style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    style: const TextStyle(
+                      color: AppColors.grayText,
+                      height: 1.35,
                     ),
                   ),
-                if (!faceReferenceReady &&
-                    !profilePhotoReady &&
-                    residenceIsQuebec &&
-                    residenceDetected) ...[
-                  const SizedBox(height: 12),
-                  OutlinedButton(
-                    key: const Key('select_account_verification'),
-                    onPressed: () async {
-                      final selected = !useAccountVerification;
-                      var ready = accountVerificationReady;
-                      if (selected) {
-                        try {
-                          ready = await MapLovRepository.instance
-                              .hasAccountVerification();
-                        } catch (_) {
-                          ready = false;
+                  if (!faceReferenceReady && !useAccountVerification) ...[
+                    const SizedBox(height: 12),
+                    const Row(
+                      children: [
+                        Icon(
+                          Icons.lock_outline,
+                          size: 18,
+                          color: AppColors.coral,
+                        ),
+                        SizedBox(width: 7),
+                        Expanded(
+                          child: Text(
+                            'Private • Security verification only',
+                            style: TextStyle(
+                              color: AppColors.coral,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  if (loadingFaceReference || enrollingFaceReference)
+                    const Center(
+                      child: SizedBox.square(
+                        dimension: 28,
+                        child: CircularProgressIndicator(strokeWidth: 2.5),
+                      ),
+                    )
+                  else if (!faceReferenceReady && !useAccountVerification)
+                    FilledButton.icon(
+                      key: const Key('capture_reference_selfie'),
+                      onPressed: _captureReferenceSelfie,
+                      icon: const Icon(Icons.camera_alt_outlined),
+                      label: const Text('Take my private selfie'),
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                      ),
+                    ),
+                  if (!faceReferenceReady &&
+                      !profilePhotoReady &&
+                      residenceIsQuebec &&
+                      residenceDetected) ...[
+                    const SizedBox(height: 12),
+                    OutlinedButton(
+                      key: const Key('select_account_verification'),
+                      onPressed: () async {
+                        final selected = !useAccountVerification;
+                        var ready = accountVerificationReady;
+                        if (selected) {
+                          try {
+                            ready = await MapLovRepository.instance
+                                .hasAccountVerification();
+                          } catch (_) {
+                            ready = false;
+                          }
                         }
-                      }
-                      if (mounted) {
-                        setState(() {
-                          useAccountVerification = selected;
-                          accountVerificationReady = ready;
-                        });
-                      }
-                    },
-                    child: Text(
-                      context.tr(
-                        useAccountVerification
-                            ? 'Use the private selfie instead'
-                            : 'Continue without facial recognition',
+                        if (mounted) {
+                          setState(() {
+                            useAccountVerification = selected;
+                            accountVerificationReady = ready;
+                          });
+                        }
+                      },
+                      child: Text(
+                        context.tr(
+                          useAccountVerification
+                              ? 'Use the private selfie instead'
+                              : 'Continue without facial recognition',
+                        ),
                       ),
                     ),
-                  ),
-                  if (useAccountVerification && !accountVerificationReady)
-                    Text(
-                      context.tr(
-                        'Verify your email or complete SMS registration, then verify your phone and residence before adding a photo.',
+                    if (useAccountVerification && !accountVerificationReady)
+                      Text(
+                        context.tr(
+                          'Verify your email or complete SMS registration, then verify your phone and residence before adding a photo.',
+                        ),
                       ),
-                    ),
+                  ],
                 ],
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 18),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Text(
-              'Profile photo',
-              style: TextStyle(fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(width: 7),
-            Text(
-              context.tr('Required'),
-              style: const TextStyle(
-                color: AppColors.error,
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
               ),
             ),
-          ],
+          ),
+        const SizedBox(height: 18),
+        const Center(
+          child: Text(
+            'Profile photo',
+            style: TextStyle(fontWeight: FontWeight.w800),
+          ),
         ),
         const SizedBox(height: 10),
         Center(
@@ -899,17 +880,13 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
             profilePhotoReady
                 ? 'Your profile photo is ready.'
                 : useAccountVerification
-                ? 'Add a real public profile photo to continue. It will not be face matched.'
-                : 'Add a real profile photo to continue. The private selfie is never used as your public photo.',
+                ? 'Add a real public profile photo. It will not be face matched.'
+                : 'Add a real profile photo. The private selfie is never used as your public photo.',
           ),
           key: const Key('profile_photo_requirement'),
           textAlign: TextAlign.center,
           style: TextStyle(
-            color: profilePhotoReady
-                ? AppColors.success
-                : profilePhotoRequirementShown
-                ? AppColors.error
-                : AppColors.grayText,
+            color: profilePhotoReady ? AppColors.success : AppColors.grayText,
             fontWeight: profilePhotoReady ? FontWeight.w700 : FontWeight.w500,
           ),
         ),

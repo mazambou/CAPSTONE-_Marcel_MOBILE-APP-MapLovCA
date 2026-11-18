@@ -401,18 +401,25 @@ class _DetailedPhotoViewerState extends State<_DetailedPhotoViewer> {
                     onProfileLike: _toggleProfileLike,
                     compact: _focusMode,
                   ),
-                  if (!_focusMode) ...[
-                    const SizedBox(height: 12),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Wrap(
-                        spacing: 8,
-                        children: [
+                  const SizedBox(height: 12),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Wrap(
+                      spacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (!_focusMode)
                           _PhotoBadge(
                             icon: Icons.photo_library_outlined,
                             label:
                                 '${_profile.photoUrls.isEmpty ? 1 : _profile.photoUrls.length} photos',
                           ),
+                        _PhotoVerificationBadge(
+                          verified: _profile.photoIsVerified(
+                            widget.singlePhotoIndex ?? _currentIndex,
+                          ),
+                        ),
+                        if (!_focusMode)
                           _PhotoBadge(
                             key: Key('photo_presence_${_profile.id}'),
                             icon: Icons.circle,
@@ -421,10 +428,9 @@ class _DetailedPhotoViewerState extends State<_DetailedPhotoViewer> {
                                 ? const Color(0xFF29D391)
                                 : const Color(0xFF9E9E9E),
                           ),
-                        ],
-                      ),
+                      ],
                     ),
-                  ],
+                  ),
                   const Spacer(),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -841,6 +847,11 @@ class _SocialPhotoViewerState extends State<_SocialPhotoViewer> {
                           icon: Icons.photo_library_outlined,
                           label:
                               '${widget.profile.photoUrls.isEmpty ? 1 : widget.profile.photoUrls.length} photos',
+                        ),
+                        _PhotoVerificationBadge(
+                          verified: widget.profile.photoIsVerified(
+                            _sourcePhotoIndex(_currentIndex),
+                          ),
                         ),
                         _PhotoBadge(
                           key: Key('photo_presence_${widget.profile.id}'),
@@ -1464,6 +1475,34 @@ class _PhotoBadge extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _PhotoVerificationBadge extends StatelessWidget {
+  const _PhotoVerificationBadge({required this.verified});
+
+  final bool verified;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = verified ? const Color(0xFF008A22) : const Color(0xFFFFAA18);
+    return Semantics(
+      label: context.tr(verified ? 'Photo verified' : 'Photo not verified'),
+      child: Container(
+        width: 32,
+        height: 32,
+        decoration: BoxDecoration(
+          color: color,
+          shape: BoxShape.circle,
+          border: Border.all(color: Colors.white, width: 2),
+        ),
+        child: Icon(
+          verified ? Icons.check : Icons.remove,
+          color: Colors.white,
+          size: 20,
+        ),
       ),
     );
   }

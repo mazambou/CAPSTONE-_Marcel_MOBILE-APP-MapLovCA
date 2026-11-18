@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { personalTestOwner } from "../_shared/personal_test_account.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -120,14 +121,12 @@ Deno.serve(async (request) => {
       return reply(400, "invalid_request");
     }
 
-    const testDeadline = Date.parse(
-      Deno.env.get("DUPLICATE_ACCOUNT_BYPASS_UNTIL") ?? "",
-    );
-    const sharedPhoneWindow = phone ===
-        Deno.env.get("MAPLOV_SHARED_TEST_PHONE") &&
-      Number.isFinite(testDeadline) && Date.now() < testDeadline;
-    // Only the temporary, explicitly allowlisted phone may use SMS as the
-    // initial proof. Every other registration still requires its password.
+    const admin = createClient(url, serviceKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const sharedPhoneWindow =
+      await personalTestOwner(admin, phone) !== null;
+    // Only the owner's verified phone may use SMS as the initial proof.
     if (!password && !sharedPhoneWindow) return reply(403, "registration_unavailable");
     if (password) {
       const authClient = createClient(url, anonKey, {
@@ -145,9 +144,6 @@ Deno.serve(async (request) => {
       }
     }
 
-    const admin = createClient(url, serviceKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
     const { data: userId, error: lookupError } = await admin.rpc(
       "find_pending_registration_for_sms",
       { email_value: email, phone_value: phone },

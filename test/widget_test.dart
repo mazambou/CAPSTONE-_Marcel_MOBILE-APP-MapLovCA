@@ -613,6 +613,8 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: ProfileSetupScreen()));
     await tester.pumpAndSettle();
 
+    expect(find.text('Required before Discover'), findsNothing);
+    expect(find.textContaining('before opening Discover'), findsNothing);
     expect(find.text('First name'), findsNothing);
     expect(find.text('Date of birth'), findsNothing);
     expect(find.text('Current residence', skipOffstage: false), findsOneWidget);
@@ -632,14 +634,14 @@ void main() {
     );
     expect(
       find.byKey(const Key('private_reference_selfie'), skipOffstage: false),
-      findsOneWidget,
+      findsNothing,
     );
     expect(
       find.text(
         'Your reference selfie is verified, kept private and never displayed on your profile.',
         skipOffstage: false,
       ),
-      findsOneWidget,
+      findsNothing,
     );
     expect(
       find.byKey(
@@ -712,7 +714,7 @@ void main() {
     expect(find.text('City of origin'), findsOneWidget);
   });
 
-  testWidgets('profile setup requires a real profile photo before continuing', (
+  testWidgets('profile setup can continue before the public profile photo', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -741,10 +743,10 @@ void main() {
     await tester.tap(find.byKey(const Key('profile_setup_continue')));
     await tester.pumpAndSettle();
 
-    expect(find.byType(PreferencesScreen), findsNothing);
+    expect(find.byType(PreferencesScreen), findsOneWidget);
     expect(
       find.text('A real profile photo is required before you can continue.'),
-      findsOneWidget,
+      findsNothing,
     );
   });
 
@@ -834,7 +836,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(PublicProfileScreen), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Photo albums'), 250);
+    await tester.scrollUntilVisible(find.text('Public Photos'), 250);
     expect(find.text('Public Photos'), findsOneWidget);
     expect(find.text('Secret Garden'), findsOneWidget);
   });
@@ -1072,6 +1074,34 @@ void main() {
       find.byKey(const Key('preferences_back_to_profile')),
       findsOneWidget,
     );
+  });
+
+  testWidgets('registration silhouettes explain Premium before selection', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(const MaterialApp(home: PreferencesScreen()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('✈️ Arrive bientôt'), findsNothing);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('open_registration_silhouettes')),
+      200,
+    );
+    await tester.tap(find.byKey(const Key('open_registration_silhouettes')));
+    await tester.pumpAndSettle();
+    expect(find.text('Silhouette search'), findsWidgets);
+    expect(
+      find.textContaining('Only Premium Plus and Premium VIP'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('body_gallery_women')), findsOneWidget);
   });
 
   testWidgets('preferences require one exclusive gender without Everyone', (
@@ -2017,9 +2047,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('About me'), findsOneWidget);
+    expect(find.bySemanticsLabel('Photo not verified'), findsOneWidget);
     await tester.tapAt(const Offset(195, 360));
     await tester.pump();
     expect(find.text('About me'), findsNothing);
+    expect(find.bySemanticsLabel('Photo not verified'), findsOneWidget);
     expect(find.byIcon(Icons.chevron_left), findsOneWidget);
     expect(find.byIcon(Icons.favorite_border), findsOneWidget);
     expect(find.byIcon(Icons.chat_bubble_outline), findsOneWidget);
@@ -2052,6 +2084,12 @@ void main() {
 
       final badge = find.byKey(Key('photo_presence_${profile.id}'));
       expect(badge, findsOneWidget);
+      final verification = find.bySemanticsLabel('Photo not verified');
+      expect(verification, findsOneWidget);
+      expect(
+        (tester.getCenter(verification).dy - tester.getCenter(badge).dy).abs(),
+        lessThan(4),
+      );
       expect(
         find.descendant(of: badge, matching: find.text('Offline')),
         findsOneWidget,
@@ -2228,6 +2266,10 @@ void main() {
         MaterialApp(home: PublicProfileScreen(profile: arrivalProfile)),
       );
       await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('public_profile_arriving_soon')),
+        250,
+      );
       expect(
         find.byKey(const Key('public_profile_arriving_soon')),
         findsOneWidget,
@@ -2282,6 +2324,7 @@ void main() {
       const MaterialApp(home: PublicProfileScreen(profile: privateOrigin)),
     );
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Canada, Toronto'), 250);
     expect(find.text('Canada, Toronto'), findsOneWidget);
     expect(find.textContaining('Originally from'), findsNothing);
     expect(find.textContaining('Littoral'), findsNothing);
@@ -2305,6 +2348,10 @@ void main() {
       const MaterialApp(home: PublicProfileScreen(profile: publicOrigin)),
     );
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Originally from Cameroon, Yaoundé'),
+      250,
+    );
     expect(find.text('Originally from Cameroon, Yaoundé'), findsOneWidget);
     expect(find.textContaining('Centre'), findsNothing);
   });
@@ -2329,6 +2376,11 @@ void main() {
       find.byKey(const Key('public_profile_friend_action')),
       300,
     );
+    await Scrollable.ensureVisible(
+      tester.element(find.byKey(const Key('public_profile_friend_action'))),
+      alignment: 0.5,
+    );
+    await tester.pumpAndSettle();
 
     expect(find.text('Add friend'), findsOneWidget);
     await tester.tap(find.byKey(const Key('public_profile_friend_action')));
@@ -2340,6 +2392,36 @@ void main() {
     await tester.tap(find.byKey(const Key('public_profile_friend_action')));
     await tester.pumpAndSettle();
     expect(find.text('Add friend'), findsOneWidget);
+  });
+
+  testWidgets('verified public profile has one status and a report action', (
+    tester,
+  ) async {
+    const profile = UserProfile(
+      id: 'verified-report-target',
+      name: 'Member',
+      age: 30,
+      city: 'Toronto',
+      compatibilityScore: 85,
+      imagePath: 'assets/profile/profile_user_placeholder.png',
+      photoDisplayStyle: PhotoDisplayStyle.profileDetails,
+      isFaceVerified: true,
+      isPhotoVerified: true,
+    );
+    await tester.pumpWidget(
+      const MaterialApp(home: PublicProfileScreen(profile: profile)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Profile verified'), findsOneWidget);
+    expect(find.text('Photo verified'), findsNothing);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('public_profile_report_action')),
+      300,
+    );
+    expect(
+      find.byKey(const Key('public_profile_report_action')),
+      findsOneWidget,
+    );
   });
 
   testWidgets('edit profile exposes attributes used by discovery filters', (
@@ -2636,6 +2718,11 @@ void main() {
       find.byKey(const Key('manage_album_button')),
       250,
     );
+    await Scrollable.ensureVisible(
+      tester.element(find.byKey(const Key('manage_album_button'))),
+      alignment: 0.5,
+    );
+    await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('my_profile_photo_0')), findsNothing);
     expect(find.byKey(const Key('manage_album_button')), findsOneWidget);

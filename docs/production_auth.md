@@ -43,26 +43,55 @@ unique phone number is still required to complete this registration.
 
 ## Temporary duplicate-account testing
 
-The 14-day window ends at `2026-11-13T03:52:58Z` (November 12 at 22:52 in
-Toronto). `DUPLICATE_ACCOUNT_BYPASS_UNTIL` controls both the selfie match pause
-and the test signup option. After that instant, new duplicate test signups stop
-automatically; accounts created during the window remain accessible.
+The original 14-day window ended at `2026-11-13T03:52:58Z` (November 12 at
+22:52 in Toronto). The former global selfie match pause is disabled. A
+permanent exception is now limited to the active, email- and phone-verified
+owner named by `MAPLOV_TEST_OWNER_USER_ID` and the phone named by
+`MAPLOV_SHARED_TEST_PHONE`. A second account must prove possession of that
+phone with Twilio Verify before the server marks it as a test copy. If the
+owner account is deleted, suspended, or loses either verification, the
+exception stops. Other accounts undergo duplicate face matching if they later
+choose voluntary profile verification; no selfie is required at signup while
+the optional-verification policy is active.
 
-The **Create another test account** option requires an existing active account
-whose email and phone are both confirmed. The tester enters that same email
-and phone, receives a Twilio Verify SMS, and enters the code before the server
+## Optional profile verification
+
+The server policy is `private.profile_verification_policy.selfie_required`.
+It defaults to `false`. Only a trusted database administrator or service role
+may change it. Set it to `true` to require the private selfie again in new
+registration flows. The client reads `public.is_profile_selfie_required()`;
+the server also enforces the switch when accepting unverified profile photos
+and completing a profile.
+
+With the optional policy, verified email or SMS registration, phone and a
+recent GPS residence check still precede photo upload. An accepted primary
+photo is still required before Discover. The profile and each photo remain
+unverified until a voluntary global verification checks the private selfie,
+all stored profile photos and possible duplicate face references. Rejected
+photos remain in the album for the member to replace or remove; no verified
+label is granted until every photo passes. Later uploads to a verified
+profile are face compared before publication. The current still-photo capture
+does not establish live presence.
+
+When the tester enters the owner's email and phone on the registration screen,
+the dedicated flow sends a Twilio Verify SMS. The tester enters the code before the server
 creates a separate Supabase Auth identity. The Auth identity uses a unique
 internal email under `accounts.maplov.ca`, while service-controlled app metadata
-stores the real contact email and phone. The physical phone is verified but is
+stores the real contact email and phone. The SMS proves the phone only; the
+test copy's contact email remains unverified until its own eight-digit email
+code is confirmed in Security or through the reminder on the next sign-in.
+The physical phone is verified but is
 not assigned to a second `auth.users.phone` field. The account selector sends
 an SMS, then lists the accounts for that phone. The tester signs in with the
 password for the chosen account. Password recovery for a test identity routes
 through the signed Auth Send Email Hook to the real contact email.
 
-This flow preserves the unique Auth email and phone constraints. It does not
-change existing accounts or make the normal signup path accept duplicates.
-Existing test identities retain their verified-phone proof and selfie allowance
-after the window closes. Contact email changes are disabled for test accounts;
+This flow preserves the unique Auth email and phone constraints. Supabase Auth
+still requires a distinct identity email; the dedicated flow uses an internal
+alias when the contact email is reused. Existing test identities
+retain their verified-phone proof and selfie allowance while the owner account
+remains eligible. Contact email changes
+are disabled for test accounts;
 other accounts retain their normal email-change path.
 
 Keep the `TWILIO_VERIFY_API_KEY_SID`, `TWILIO_VERIFY_API_KEY_SECRET`, and

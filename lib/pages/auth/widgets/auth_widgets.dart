@@ -9,6 +9,7 @@ class _AuthPage extends StatelessWidget {
     required this.primaryLabel,
     required this.onPrimary,
     this.errorText,
+    this.secondaryAction,
     this.isLoading = false,
   });
   final String title;
@@ -18,6 +19,7 @@ class _AuthPage extends StatelessWidget {
   final String primaryLabel;
   final VoidCallback onPrimary;
   final String? errorText;
+  final Widget? secondaryAction;
   final bool isLoading;
 
   @override
@@ -45,11 +47,12 @@ class _AuthPage extends StatelessWidget {
               ...fields.expand((field) => [field, const SizedBox(height: 12)]),
               if (errorText != null) ...[
                 Text(
-                  errorText!,
+                  context.tr(errorText!),
                   style: const TextStyle(color: AppColors.error),
                 ),
                 const SizedBox(height: 8),
               ],
+              ?secondaryAction,
               const SizedBox(height: 18),
               SizedBox(
                 width: double.infinity,

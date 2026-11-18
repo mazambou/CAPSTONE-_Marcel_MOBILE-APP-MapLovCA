@@ -28,6 +28,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   bool _residenceDetected = !AuthService.instance.isConfigured;
   DetectedResidence? _detectedResidence;
   String? _errorText;
+  bool _emailAlreadyLinked = false;
 
   @override
   void initState() {
@@ -141,8 +142,64 @@ class _RegisterScreenState extends State<RegisterScreen> {
     setState(() {
       _isLoading = true;
       _errorText = null;
+      _emailAlreadyLinked = false;
     });
     try {
+      final auth = AuthService.instance;
+      final testCopy = await auth.isPersonalTestRegistrationCandidate(
+        email: _emailController.text,
+        phone: _phoneNumber,
+      );
+      if (testCopy) {
+        await auth.sendTestDuplicateRegistrationCode(
+          email: _emailController.text,
+          phone: _phoneNumber,
+        );
+        if (!mounted) return;
+        final smsCode = await _requestTestAccountSmsCode();
+        if (smsCode == null || !mounted) return;
+        await auth.completeTestDuplicateRegistration(
+          email: _emailController.text,
+          phone: _phoneNumber,
+          code: smsCode,
+          password: _passwordController.text,
+          metadata: {
+            'first_name': _fullNameController.text.trim(),
+            'phone_country_name': _phoneCountry,
+            'phone_calling_code': _countryCallingCodes[_phoneCountry]!,
+            'country_code': _countryCode,
+            'country_name': _country,
+            'residence_region': _region,
+            'city': _city,
+            'date_of_birth': widget.effectiveDateOfBirth!
+                .toIso8601String()
+                .substring(0, 10),
+            'accepted_legal_documents':
+                widget.gateData?.acceptedDocuments ?? _legalDocumentVersions,
+            'legal_accepted_at':
+                (widget.gateData?.acceptedAt ?? DateTime.now().toUtc())
+                    .toUtc()
+                    .toIso8601String(),
+          },
+        );
+        final detectedResidence = _detectedResidence;
+        if (detectedResidence != null) {
+          await MapLovRepository.instance.updateLocation(
+            latitude: detectedResidence.position.latitude,
+            longitude: detectedResidence.position.longitude,
+            accuracy: detectedResidence.position.accuracy,
+          );
+          await MapLovRepository.instance.syncResidenceFromLocation(
+            country: _country,
+            countryCode: _countryCode,
+            region: _region,
+            city: _city,
+          );
+        }
+        // Signing in above emits signedIn. MapLoveApp routes the new account
+        // after that event; a second route removal here can race with it.
+        return;
+      }
       final result = await AuthService.instance.signUp(
         fullName: _fullNameController.text,
         email: _emailController.text,
@@ -196,10 +253,64 @@ class _RegisterScreenState extends State<RegisterScreen> {
       }
     } catch (error) {
       if (mounted) {
-        setState(() => _errorText = AuthService.instance.messageFor(error));
+        setState(() {
+          _errorText = AuthService.instance.messageFor(error);
+          _emailAlreadyLinked =
+              error is ContactAlreadyLinkedException ||
+              _errorText == 'An account already exists for this email.';
+        });
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<String?> _requestTestAccountSmsCode() async {
+    final controller = TextEditingController();
+    try {
+      return await showDialog<String>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(dialogContext.tr('Verify your test account')),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                dialogContext.tr(
+                  'Enter the code sent by SMS to create another account with the same contact details.',
+                ),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: controller,
+                keyboardType: TextInputType.number,
+                autofillHints: const [AutofillHints.oneTimeCode],
+                decoration: InputDecoration(
+                  labelText: dialogContext.tr('SMS code'),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(dialogContext.tr('Cancel')),
+            ),
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: controller,
+              builder: (context, value, _) => FilledButton(
+                onPressed: RegExp(r'^\d{4,10}$').hasMatch(value.text.trim())
+                    ? () => Navigator.pop(dialogContext, value.text.trim())
+                    : null,
+                child: Text(dialogContext.tr('Create test account')),
+              ),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      controller.dispose();
     }
   }
 
@@ -327,6 +438,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
       primaryLabel: 'Create Account',
       onPrimary: _register,
       errorText: _errorText,
+      secondaryAction: _emailAlreadyLinked
+          ? TextButton(
+              key: const Key('recover_email_account'),
+              onPressed: () =>
+                  Navigator.pushNamed(context, AppRoutes.forgotPassword),
+              child: Text(context.tr('Recover the existing account')),
+            )
+          : null,
       isLoading: _isLoading,
     );
   }

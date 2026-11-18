@@ -40,6 +40,7 @@ class _RegistrationSmsFallbackScreenState
   }
 
   Future<void> _sendCode() async {
+    if (_loading) return;
     final email = _email;
     final phone = _phone;
     if (email == null || phone == null) {
@@ -79,6 +80,7 @@ class _RegistrationSmsFallbackScreenState
   }
 
   Future<void> _verifyCode() async {
+    if (_loading) return;
     final email = _email;
     final phone = _phone;
     if (email == null ||

@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { personalTestOwner } from "../_shared/personal_test_account.ts";
 
 const TWILIO_API_KEY_SID = Deno.env.get("TWILIO_VERIFY_API_KEY_SID");
 const TWILIO_API_KEY_SECRET = Deno.env.get(
@@ -10,6 +11,7 @@ const TWILIO_VERIFY_SERVICE_SID = Deno.env.get(
 );
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY");
+const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 const AFRICAN_COUNTRY_CODES = new Set([
   "DZ", "AO", "BJ", "BW", "BF", "BI", "CV", "CM", "CF", "TD", "KM",
   "CG", "CD", "CI", "DJ", "EG", "GQ", "ER", "SZ", "ET", "GA", "GM",
@@ -53,7 +55,8 @@ Deno.serve(async (req) => {
     !TWILIO_API_KEY_SECRET ||
     !TWILIO_VERIFY_SERVICE_SID ||
     !SUPABASE_URL ||
-    !SUPABASE_ANON_KEY
+    !SUPABASE_ANON_KEY ||
+    !SUPABASE_SERVICE_ROLE_KEY
   ) {
     console.error("Missing Twilio environment variables");
     return jsonResponse({ error: "Server configuration error" }, 500);
@@ -115,6 +118,28 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: "Phone number does not match account" }, 403);
     }
 
+    // Reject a number owned by another account before requesting a code.
+    // The owner's verified test number is the only shared-phone exception.
+    const adminClient = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+    const { data: linkedElsewhere, error: linkedError } =
+      await adminClient.rpc("registration_sms_phone_linked_elsewhere", {
+        owner_user: user.id,
+        phone_value: phone,
+      });
+    if (linkedError) {
+      console.error("Phone ownership lookup failed", { code: linkedError.code });
+      return jsonResponse({ error: "Unable to check phone number" }, 503);
+    }
+    const sharedPhoneAllowed = linkedElsewhere === true &&
+      user.email_confirmed_at &&
+      await personalTestOwner(adminClient, phone) !== null;
+    if (linkedElsewhere === true && !sharedPhoneAllowed) {
+      return jsonResponse(
+        { error: "This phone number is already linked to another account" },
+        409,
+      );
+    }
+
     const credentials = btoa(
       `${TWILIO_API_KEY_SID}:${TWILIO_API_KEY_SECRET}`,
     );
@@ -173,6 +198,9 @@ Deno.serve(async (req) => {
 
     const result = await response.json();
 
+    if (result.status !== "pending") {
+      return jsonResponse({ error: "Unable to send verification code" }, 502);
+    }
     return jsonResponse({
       success: true,
       status: result.status,

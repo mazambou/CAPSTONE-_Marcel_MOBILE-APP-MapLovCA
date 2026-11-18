@@ -27,6 +27,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   bool discoverable = true;
   bool vip = false;
   bool savingDiscoverVisibility = false;
+  bool profileUnderReview = false;
   String? loadError;
 
   @override
@@ -45,11 +46,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
         MapLovRepository.instance.getProfile(id),
         MapLovRepository.instance.myProfileDetails(),
         MapLovRepository.instance.subscriptionInfo(),
+        MapLovRepository.instance.myProfileUnderReview(),
       ]);
       final loaded = results[0] as UserProfile?;
       if (loaded == null) throw StateError('Your profile could not be loaded.');
       final profileDetails = results[1] as Map<String, dynamic>?;
       final subscription = results[2] as SubscriptionInfo;
+      final underReview = results[3] as bool;
       if (mounted) {
         setState(() {
           profile = loaded;
@@ -57,6 +60,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           showOriginOnProfile = loaded.showsOriginOnProfile;
           discoverable = profileDetails?['is_discoverable'] as bool? ?? true;
           vip = subscription.isVip;
+          profileUnderReview = underReview;
           loadError = null;
         });
       }
@@ -74,6 +78,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _managePhotos() async {
     await Navigator.pushNamed(context, AppRoutes.managePhotos);
+    await _load();
+  }
+
+  Future<void> _verifyMyProfile() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const ManagePhotosScreen(startVerification: true),
+      ),
+    );
     await _load();
   }
 
@@ -271,7 +285,27 @@ class _ProfileScreenState extends State<ProfileScreen> {
     children: [
       ClipRRect(
         borderRadius: BorderRadius.circular(24),
-        child: profileImage(profile, height: 280, width: double.infinity),
+        child: Stack(
+          children: [
+            profileImage(profile, height: 280, width: double.infinity),
+            if (profileUnderReview)
+              Positioned.fill(
+                child: ColoredBox(
+                  color: Colors.black54,
+                  child: Center(
+                    child: Text(
+                      context.tr('Profile under review'),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
       const SizedBox(height: 16),
       Wrap(
@@ -286,17 +320,47 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
           ),
           if (profile.isVip) const _VipBadge(),
+          _ProfileVerificationPill(verified: profile.isFaceVerified),
         ],
       ),
-      Text(
-        '${profile.country}${profile.city.isEmpty ? '' : ', ${profile.city}'}',
-        style: const TextStyle(color: AppColors.grayText),
+      Row(
+        children: [
+          Flexible(
+            flex: 2,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                '${profile.country}${profile.city.isEmpty ? '' : ', ${profile.city}'}',
+                style: const TextStyle(color: AppColors.grayText),
+              ),
+            ),
+          ),
+          if (showOriginOnProfile && profile.originCountry.isNotEmpty) ...[
+            const SizedBox(width: 20),
+            Flexible(
+              flex: 3,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Originally from ${profile.originCountry}${profile.originCity.isEmpty ? '' : ', ${profile.originCity}'}',
+                  style: const TextStyle(color: AppColors.grayText),
+                ),
+              ),
+            ),
+          ],
+        ],
       ),
-      if (showOriginOnProfile && profile.originCountry.isNotEmpty)
-        Text(
-          'Originally from ${profile.originCountry}${profile.originCity.isEmpty ? '' : ', ${profile.originCity}'}',
-          style: const TextStyle(color: AppColors.grayText),
+      if (!profile.isFaceVerified) ...[
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          key: const Key('verify_my_profile'),
+          onPressed: _verifyMyProfile,
+          icon: const Icon(Icons.verified_user_outlined),
+          label: Text(context.tr('Verify my profile')),
         ),
+      ],
       const SizedBox(height: 14),
       Card(
         color: AppColors.palePink,
@@ -484,4 +548,38 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ],
     ],
   );
+}
+
+class _ProfileVerificationPill extends StatelessWidget {
+  const _ProfileVerificationPill({required this.verified});
+
+  final bool verified;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = verified ? const Color(0xFF008A22) : const Color(0xFFEF7600);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.08),
+        border: Border.all(color: color),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            context.tr(verified ? 'Verified' : 'Not verified'),
+            style: TextStyle(color: color, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(width: 5),
+          Icon(
+            verified ? Icons.check_circle : Icons.remove_circle,
+            color: color,
+            size: 19,
+          ),
+        ],
+      ),
+    );
+  }
 }

@@ -31,6 +31,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _isForeground = true;
   Timer? _onlineRefreshTimer;
   MapLovLocationFailure? _locationFailure;
+  bool? _hasPhotoForDiscovery = MapLovRepository.instance.isLive ? null : true;
+  bool _photoGateError = false;
+  bool _photoPromptShown = false;
+  Future<bool>? _photoGateCheck;
   final ScrollController _gridController = ScrollController();
 
   @override
@@ -59,6 +63,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (!mounted ||
         !_isForeground ||
         !TickerMode.valuesOf(context).enabled ||
+        _hasPhotoForDiscovery != true ||
         _refreshingOnline ||
         _loading) {
       return;
@@ -78,6 +83,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _initializeDiscovery() async {
     if (mounted) setState(() => _loading = true);
+    if (!await _checkPhotoForDiscovery()) {
+      if (mounted) setState(() => _loading = false);
+      return;
+    }
     try {
       final subscription = await MapLovRepository.instance.subscriptionInfo();
       if (MapLovRepository.instance.isLive) {
@@ -175,7 +184,84 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       // Automatic residence refresh is retried on the next resume and must not
       // interrupt an already authenticated session.
     }
-    if (mounted) await _refreshVisibleProfiles();
+    if (!mounted) return;
+    if (_hasPhotoForDiscovery != true) {
+      await _initializeDiscovery();
+    } else {
+      await _refreshVisibleProfiles();
+    }
+  }
+
+  Future<bool> _checkPhotoForDiscovery() {
+    if (!MapLovRepository.instance.isLive) return Future.value(true);
+    return _photoGateCheck ??= _performPhotoGateCheck().whenComplete(() {
+      _photoGateCheck = null;
+    });
+  }
+
+  Future<bool> _performPhotoGateCheck() async {
+    try {
+      final ready = await MapLovRepository.instance.hasAcceptedPrimaryPhoto();
+      if (!mounted) return false;
+      setState(() {
+        _hasPhotoForDiscovery = ready;
+        _photoGateError = false;
+        if (!ready) {
+          _profiles = const [];
+          _nextCursor = null;
+          _hasMore = false;
+        }
+      });
+      if (!ready && !_photoPromptShown) {
+        _photoPromptShown = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_showPhotoRequiredDialog());
+        });
+      }
+      return ready;
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _hasPhotoForDiscovery = null;
+          _photoGateError = true;
+          _profiles = const [];
+        });
+      }
+      return false;
+    }
+  }
+
+  Future<void> _showPhotoRequiredDialog() async {
+    final addPhoto = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        key: const Key('discover_photo_required_dialog'),
+        title: Text(context.tr('Add a profile photo to open Discover')),
+        content: Text(
+          context.tr(
+            'Profiles remain hidden until you add an accepted main profile photo.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(context.tr('Later')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(context.tr('Add profile photo')),
+          ),
+        ],
+      ),
+    );
+    if (addPhoto == true && mounted) await _openPhotoManagement();
+  }
+
+  Future<void> _openPhotoManagement() async {
+    await Navigator.pushNamed(context, AppRoutes.managePhotos);
+    if (!mounted) return;
+    setState(() => _hasPhotoForDiscovery = null);
+    await _initializeDiscovery();
   }
 
   Future<void> _loadProfiles({
@@ -185,6 +271,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     bool append = false,
     bool forceRefresh = false,
   }) async {
+    if (!await _checkPhotoForDiscovery()) return;
     if (append) {
       if (_loadingFirstPage ||
           _loadingMore ||
@@ -573,6 +660,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    if (_hasPhotoForDiscovery != true) {
+      return Scaffold(
+        backgroundColor: AppColors.white,
+        body: SafeArea(
+          child: _DiscoveryPhotoGate(
+            loading: !_photoGateError && _hasPhotoForDiscovery == null,
+            error: _photoGateError,
+            onAddPhoto: () => unawaited(_openPhotoManagement()),
+            onRetry: () => unawaited(_initializeDiscovery()),
+          ),
+        ),
+        bottomNavigationBar: const _MapLovNavigationBar(selectedIndex: 0),
+      );
+    }
     final profiles = visibleProfiles;
     return Scaffold(
       backgroundColor: AppColors.white,
@@ -695,6 +796,104 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       bottomNavigationBar: const _MapLovNavigationBar(selectedIndex: 0),
     );
   }
+}
+
+class _DiscoveryPhotoGate extends StatelessWidget {
+  const _DiscoveryPhotoGate({
+    required this.loading,
+    required this.error,
+    required this.onAddPhoto,
+    required this.onRetry,
+  });
+
+  final bool loading;
+  final bool error;
+  final VoidCallback onAddPhoto;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    children: [
+      Positioned.fill(
+        child: ImageFiltered(
+          imageFilter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+          child: IgnorePointer(
+            child: GridView.builder(
+              padding: const EdgeInsets.all(16),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2,
+                crossAxisSpacing: 12,
+                mainAxisSpacing: 12,
+                childAspectRatio: 0.7,
+              ),
+              itemCount: 8,
+              itemBuilder: (_, index) => DecoratedBox(
+                decoration: BoxDecoration(
+                  color: index.isEven ? AppColors.palePink : AppColors.blush,
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: const Center(
+                  child: Icon(Icons.person, size: 90, color: AppColors.white),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      Center(
+        child: Card(
+          margin: const EdgeInsets.all(24),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (loading)
+                  const CircularProgressIndicator()
+                else ...[
+                  const Icon(
+                    Icons.add_a_photo_outlined,
+                    size: 48,
+                    color: AppColors.coral,
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    context.tr(
+                      error
+                          ? 'Unable to check your profile photo.'
+                          : 'Add a profile photo to open Discover',
+                    ),
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    context.tr(
+                      error
+                          ? 'Please try again.'
+                          : 'Profiles remain hidden until you add an accepted main profile photo.',
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 18),
+                  FilledButton.icon(
+                    key: const Key('discover_add_profile_photo'),
+                    onPressed: error ? onRetry : onAddPhoto,
+                    icon: Icon(
+                      error ? Icons.refresh : Icons.add_a_photo_outlined,
+                    ),
+                    label: Text(
+                      context.tr(error ? 'Try again' : 'Add profile photo'),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    ],
+  );
 }
 
 class _MainDiscoveryControls extends StatelessWidget {
@@ -1358,9 +1557,13 @@ class _DiscoverGridCard extends StatelessWidget {
                                 ),
                               ),
                               const SizedBox(width: 4),
-                              const Icon(
-                                Icons.verified,
-                                color: AppColors.deepPink,
+                              Icon(
+                                profile.isFaceVerified
+                                    ? Icons.verified
+                                    : Icons.remove_circle,
+                                color: profile.isFaceVerified
+                                    ? AppColors.deepPink
+                                    : const Color(0xFFFFAA18),
                                 size: 18,
                               ),
                               if (profile.isVip) ...[
@@ -1371,6 +1574,16 @@ class _DiscoverGridCard extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(height: 5),
+                        Text(
+                          '${context.tr(profile.isFaceVerified ? 'Profile verified' : 'Profile not verified')} · ${context.tr(profile.photoIsVerified(0) ? 'Photo verified' : 'Photo not verified')}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
                         Text(
                           profile.isArrivingSoon
                               ? '✈️ ${profile.arrivalDestinationLabel}'

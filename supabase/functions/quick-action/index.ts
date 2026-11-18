@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { personalTestOwner } from "../_shared/personal_test_account.ts";
 
 const TWILIO_API_KEY_SID = Deno.env.get(
   "TWILIO_VERIFY_API_KEY_SID",
@@ -203,13 +204,8 @@ Deno.serve(async (req) => {
       console.error("Phone ownership lookup failed", { code: linkedError.code });
       return jsonResponse({ error: "Unable to confirm phone number" }, 503);
     }
-    const testDeadline = Date.parse(
-      Deno.env.get("DUPLICATE_ACCOUNT_BYPASS_UNTIL") ?? "",
-    );
     const sharedPhoneAllowed = linkedElsewhere === true &&
-      phone === Deno.env.get("MAPLOV_SHARED_TEST_PHONE") &&
-      Number.isFinite(testDeadline) &&
-      Date.now() < testDeadline &&
+      await personalTestOwner(adminClient, phone) !== null &&
       Boolean(user.email_confirmed_at);
     if (linkedElsewhere === true && !sharedPhoneAllowed) {
       return jsonResponse(

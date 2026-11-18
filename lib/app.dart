@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/material.dart' as material show Text, TextDirection;
@@ -285,7 +286,6 @@ class _MapLoveAppState extends State<MapLoveApp> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    unawaited(LocaleService.instance.load());
     unawaited(PurchaseService.instance.initialize());
     _authSubscription = AuthService.instance.events.listen((event) {
       if (event == MapLovAuthEvent.signedIn) {

@@ -257,6 +257,48 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
           ),
         ),
         const SizedBox(height: 16),
+        Wrap(
+          spacing: 8,
+          children: [
+            Chip(
+              avatar: Icon(
+                selectedProfile.isFaceVerified
+                    ? Icons.check_circle
+                    : Icons.remove_circle,
+                color: selectedProfile.isFaceVerified
+                    ? const Color(0xFF008A22)
+                    : const Color(0xFFEF7600),
+                size: 20,
+              ),
+              label: Text(
+                context.tr(
+                  selectedProfile.isFaceVerified
+                      ? 'Profile verified'
+                      : 'Profile not verified',
+                ),
+              ),
+            ),
+            if (!selectedProfile.isFaceVerified)
+              Chip(
+                avatar: Icon(
+                  selectedProfile.photoIsVerified(0)
+                      ? Icons.check_circle
+                      : Icons.remove_circle,
+                  color: selectedProfile.photoIsVerified(0)
+                      ? const Color(0xFF008A22)
+                      : const Color(0xFFEF7600),
+                  size: 20,
+                ),
+                label: Text(
+                  context.tr(
+                    selectedProfile.photoIsVerified(0)
+                        ? 'Photo verified'
+                        : 'Photo not verified',
+                  ),
+                ),
+              ),
+          ],
+        ),
         Row(
           children: [
             Expanded(
@@ -440,32 +482,46 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: FilledButton.icon(
-                onPressed: () async {
-                  if (!await _allowProfileAction('message') ||
-                      !context.mounted) {
-                    return;
-                  }
-                  final id = await MapLovRepository.instance.startConversation(
-                    selectedProfile.id,
-                  );
-                  if (context.mounted) {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => ChatScreen(
-                          conversationId: id,
-                          profile: selectedProfile,
-                        ),
-                      ),
-                    );
-                  }
-                },
-                icon: const Icon(Icons.chat_bubble_outline),
-                label: const Text('Message'),
+              child: OutlinedButton.icon(
+                key: const Key('public_profile_report_action'),
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => ReportUserScreen(profile: selectedProfile),
+                  ),
+                ),
+                icon: const Icon(Icons.flag_outlined),
+                label: Text(context.tr('Report profile')),
               ),
             ),
           ],
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton.icon(
+            onPressed: () async {
+              if (!await _allowProfileAction('message') || !context.mounted) {
+                return;
+              }
+              final id = await MapLovRepository.instance.startConversation(
+                selectedProfile.id,
+              );
+              if (context.mounted) {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => ChatScreen(
+                      conversationId: id,
+                      profile: selectedProfile,
+                    ),
+                  ),
+                );
+              }
+            },
+            icon: const Icon(Icons.chat_bubble_outline),
+            label: const Text('Message'),
+          ),
         ),
       ],
     );

@@ -1,7 +1,9 @@
 part of '../../app.dart';
 
 class ManagePhotosScreen extends StatefulWidget {
-  const ManagePhotosScreen({super.key});
+  const ManagePhotosScreen({super.key, this.startVerification = false});
+
+  final bool startVerification;
 
   @override
   State<ManagePhotosScreen> createState() => _ManagePhotosScreenState();
@@ -17,12 +19,18 @@ class _ManagePhotosScreenState extends State<ManagePhotosScreen> {
   bool _accountReady = !MapLovRepository.instance.isLive;
   bool _loadingReference = MapLovRepository.instance.isLive;
   bool _verifyingPrimaryPhoto = false;
+  final Set<String> _rejectedPhotoIds = {};
 
   @override
   void initState() {
     super.initState();
     _reload();
     unawaited(_loadReferenceStatus());
+    if (widget.startVerification) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_verifyProfile());
+      });
+    }
   }
 
   Future<void> _loadReferenceStatus() async {
@@ -63,20 +71,11 @@ class _ManagePhotosScreenState extends State<ManagePhotosScreen> {
     }
     if (!_referenceReady && !_accountReady) {
       try {
-        final existingPhotos = await _photos;
-        if (existingPhotos.any(
-          (photo) => photo['verification_method'] == 'account_checks',
-        )) {
-          await LocationService.instance.updateMyLocation();
-          final eligible = await MapLovRepository.instance
-              .verifyQuebecResidence();
-          if (eligible) {
-            _accountReady = await MapLovRepository.instance
-                .hasAccountVerification();
-          }
-        }
+        await LocationService.instance.updateMyLocation();
+        _accountReady = await MapLovRepository.instance
+            .hasAccountVerification();
       } catch (_) {
-        // The generic message below does not expose the Québec route.
+        // The server determines whether the optional photo path is available.
       }
     }
     if (!_referenceReady && !_accountReady) {
@@ -126,7 +125,7 @@ class _ManagePhotosScreenState extends State<ManagePhotosScreen> {
     }
   }
 
-  Future<void> _verifyPrimaryPhoto() async {
+  Future<void> _verifyProfile() async {
     if (_verifyingPrimaryPhoto) return;
     try {
       if (!await confirmFaceVerificationConsent(context)) return;
@@ -149,13 +148,21 @@ class _ManagePhotosScreenState extends State<ManagePhotosScreen> {
       setState(() {
         _referenceReady = true;
         _verifyingPrimaryPhoto = false;
+        _rejectedPhotoIds.clear();
       });
       _refreshPhotos();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.tr('Profile photo verified.'))),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(context.tr('Profile verified.'))));
     } on FaceVerificationException catch (error) {
-      if (mounted) _showError(error.message);
+      if (mounted) {
+        setState(() {
+          _rejectedPhotoIds
+            ..clear()
+            ..addAll(error.rejectedPhotoIds);
+        });
+        _showError(error.message);
+      }
     } catch (error) {
       if (mounted) _showError('Unable to verify the profile photo: $error');
     } finally {
@@ -271,9 +278,7 @@ class _ManagePhotosScreenState extends State<ManagePhotosScreen> {
           }
           final unverifiedPrimary = photos.any(
             (photo) =>
-                photo['is_primary'] == true &&
                 photo['moderation_status'] == 'visible' &&
-                photo['verification_method'] == 'account_checks' &&
                 photo['is_verified'] != true,
           );
           return Column(
@@ -286,13 +291,13 @@ class _ManagePhotosScreenState extends State<ManagePhotosScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          context.tr('Photo not verified'),
+                          context.tr('Profile not verified'),
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                         const SizedBox(height: 8),
                         Text(
                           context.tr(
-                            'Your profile photo has not been face verified. You can verify it whenever you choose.',
+                            'Your photos have not been face verified. Verify your profile and all its photos together whenever you choose.',
                           ),
                         ),
                         const SizedBox(height: 12),
@@ -300,7 +305,7 @@ class _ManagePhotosScreenState extends State<ManagePhotosScreen> {
                           key: const Key('verify_existing_profile_photo'),
                           onPressed: _verifyingPrimaryPhoto
                               ? null
-                              : _verifyPrimaryPhoto,
+                              : _verifyProfile,
                           icon: _verifyingPrimaryPhoto
                               ? const SizedBox(
                                   width: 18,
@@ -310,7 +315,7 @@ class _ManagePhotosScreenState extends State<ManagePhotosScreen> {
                                   ),
                                 )
                               : const Icon(Icons.verified_user_outlined),
-                          label: Text(context.tr('Verify my photo')),
+                          label: Text(context.tr('Verify my profile')),
                         ),
                       ],
                     ),
@@ -344,16 +349,34 @@ class _ManagePhotosScreenState extends State<ManagePhotosScreen> {
                               photo['url'] as String,
                               fit: BoxFit.cover,
                             ),
+                            Positioned(
+                              top: 8,
+                              left: 8,
+                              child: _PhotoVerificationBadge(
+                                verified: photo['is_verified'] == true,
+                              ),
+                            ),
+                            if (_rejectedPhotoIds.contains(id))
+                              Positioned(
+                                top: 43,
+                                left: 8,
+                                right: 8,
+                                child: Chip(
+                                  label: Text(
+                                    context.tr('Replace or remove this photo'),
+                                  ),
+                                ),
+                              ),
                             if (underReview)
                               ColoredBox(
                                 color: Colors.black.withValues(alpha: .58),
-                                child: const Center(
+                                child: Center(
                                   child: Padding(
-                                    padding: EdgeInsets.all(12),
+                                    padding: const EdgeInsets.all(12),
                                     child: Text(
-                                      'Photo under moderation',
+                                      context.tr('Photo under moderation'),
                                       textAlign: TextAlign.center,
-                                      style: TextStyle(
+                                      style: const TextStyle(
                                         color: Colors.white,
                                         fontWeight: FontWeight.w800,
                                       ),

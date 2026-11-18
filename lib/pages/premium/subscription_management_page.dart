@@ -168,9 +168,7 @@ class _SubscriptionManagementScreenState
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    info.isPromotionalVip
-                        ? 'MapLov VIP fondateur offert'
-                        : 'MapLov ${info.displayName}',
+                    'MapLov ${info.displayName}',
                     style: const TextStyle(
                       fontSize: 24,
                       fontWeight: FontWeight.w800,
@@ -178,8 +176,7 @@ class _SubscriptionManagementScreenState
                   ),
                   Text(
                     info.isPromotionalVip
-                        ? '${info.promotionMemberCount}/${info.promotionThreshold} membres. '
-                              'Votre forfait ${info.baseDisplayName} reprendra au 1 001ᵉ compte.'
+                        ? 'Actif sur votre compte'
                         : info.renewsAt == null
                         ? 'Aucune date d’échéance'
                         : info.autoRenewEnabled
@@ -192,14 +189,14 @@ class _SubscriptionManagementScreenState
                       'Renouvellement : ${info.autoRenewEnabled ? 'Activé' : 'Désactivé'}',
                     ),
                   ],
-                  const SizedBox(height: 12),
-                  FilledButton.icon(
-                    onPressed: info.hasPaidSubscription
-                        ? () => _manageCurrent(info)
-                        : null,
-                    icon: const Icon(Icons.settings_outlined),
-                    label: const Text('Gérer'),
-                  ),
+                  if (info.hasPaidSubscription) ...[
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      onPressed: () => _manageCurrent(info),
+                      icon: const Icon(Icons.settings_outlined),
+                      label: const Text('Gérer'),
+                    ),
+                  ],
                 ],
               ),
             ),

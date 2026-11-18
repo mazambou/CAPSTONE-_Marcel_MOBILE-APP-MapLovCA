@@ -66,7 +66,7 @@ Deno.serve(async (request) => {
   }
 
   const { data: accountReady, error: statusError } = await userClient.rpc(
-    'has_my_account_verification',
+    'has_my_optional_photo_eligibility',
   );
   if (statusError) return reply(503, 'account_verification_unavailable');
   if (accountReady !== true) {

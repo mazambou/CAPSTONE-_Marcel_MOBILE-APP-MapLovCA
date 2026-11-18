@@ -14,6 +14,10 @@ import {
   rekognitionClient,
   RekognitionError,
 } from '../_shared/rekognition_faces.ts';
+import {
+  isPersonalTestCopy,
+  personalTestOwner,
+} from '../_shared/personal_test_account.ts';
 
 const maxImageBytes = 5 * 1024 * 1024;
 
@@ -43,26 +47,6 @@ function validOwnedPath(path: unknown, userId: string): path is string {
 
 function mimeType(path: string): string {
   return path.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
-}
-
-function duplicateAccountBlockActive(): boolean {
-  const pauseUntil = Deno.env.get('DUPLICATE_ACCOUNT_BYPASS_UNTIL');
-  if (!pauseUntil || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(pauseUntil)) {
-    return true;
-  }
-  const deadline = Date.parse(pauseUntil);
-  return !Number.isFinite(deadline) || Date.now() >= deadline;
-}
-
-function isWindowCreatedTestAccount(user: {
-  app_metadata?: Record<string, unknown>;
-}): boolean {
-  const metadata = user.app_metadata;
-  const deadline = Date.parse(Deno.env.get('DUPLICATE_ACCOUNT_BYPASS_UNTIL') ?? '');
-  const created = Date.parse(String(metadata?.maplov_test_created_at ?? ''));
-  return metadata?.maplov_test_duplicate === true &&
-    Number.isFinite(deadline) && Number.isFinite(created) &&
-    created < deadline;
 }
 
 Deno.serve(async (request) => {
@@ -221,38 +205,26 @@ Deno.serve(async (request) => {
             : 'The private reference selfie can only be created during registration.',
         });
       }
-      let primaryPhoto: { id: string; storage_path: string } | null = null;
-      let photoSimilarity = 0;
+      let profilePhotos: Array<{
+        id: string;
+        storage_path: string;
+        is_primary: boolean;
+        similarity: number;
+        compare_request_id: string | null;
+      }> = [];
       let photoThreshold = 95;
-      let photoCompareRequestId: string | undefined;
       if (upgrading) {
-        const { data: photo, error: photoError } = await admin
+        const { data: photos, error: photoError } = await admin
           .from('profile_photos')
-          .select('id, storage_path')
-          .eq('user_id', user.id)
-          .eq('is_primary', true)
-          .eq('moderation_status', 'visible')
-          .eq('verification_method', 'account_checks')
-          .eq('is_verified', false)
-          .maybeSingle();
-        if (photoError || !photo) {
+          .select('id, storage_path, is_primary, moderation_status, is_verified')
+          .eq('user_id', user.id);
+        if (photoError || !photos?.length ||
+            !photos.some((photo) => photo.is_primary)) {
           await admin.storage.from('identity-selfies').remove([storagePath]);
           return response(409, {
             code: 'unverified_primary_photo_required',
-            message: 'Choose an unverified profile photo before verification.',
+            message: 'Add a visible profile photo before verification.',
           });
-        }
-        primaryPhoto = photo;
-        const { data: primaryFile, error: primaryError } = await admin.storage
-          .from('profile-media').download(photo.storage_path);
-        if (primaryError || !primaryFile) {
-          await admin.storage.from('identity-selfies').remove([storagePath]);
-          return response(409, { code: 'primary_photo_unavailable' });
-        }
-        const primaryBytes = new Uint8Array(await primaryFile.arrayBuffer());
-        if (primaryBytes.length === 0 || primaryBytes.length > maxImageBytes) {
-          await admin.storage.from('identity-selfies').remove([storagePath]);
-          return response(422, { code: 'invalid_image_size' });
         }
         const configuredThreshold = Number(
           Deno.env.get('REKOGNITION_SIMILARITY_THRESHOLD') ?? '95',
@@ -260,32 +232,67 @@ Deno.serve(async (request) => {
         photoThreshold = Number.isFinite(configuredThreshold)
           ? Math.min(100, Math.max(80, configuredThreshold))
           : 95;
-        const comparison = await client.send(new CompareFacesCommand({
-          SourceImage: { Bytes: bytes },
-          TargetImage: { Bytes: primaryBytes },
-          SimilarityThreshold: photoThreshold,
-          QualityFilter: 'HIGH',
-        }));
-        photoCompareRequestId = comparison.$metadata.requestId;
-        photoSimilarity = (comparison.FaceMatches ?? []).reduce(
-          (highest, match) => Math.max(highest, Number(match.Similarity ?? 0)),
-          0,
-        );
-        if (photoSimilarity < photoThreshold) {
-          await admin.from('profile_photo_face_checks').insert({
-            user_id: user.id,
-            photo_id: photo.id,
-            check_type: 'profile_photo',
-            status: 'rejected',
-            similarity: photoSimilarity,
-            threshold: photoThreshold,
-            provider_request_id: photoCompareRequestId,
-            failure_reason: 'face_mismatch',
-          });
+        const rejectedPhotoIds: string[] = [];
+        for (const photo of photos) {
+          if (photo.moderation_status !== 'visible') {
+            rejectedPhotoIds.push(photo.id);
+            continue;
+          }
+          const { data: photoFile, error: downloadError } = await admin.storage
+            .from('profile-media').download(photo.storage_path);
+          if (downloadError || !photoFile) {
+            rejectedPhotoIds.push(photo.id);
+            continue;
+          }
+          const photoBytes = new Uint8Array(await photoFile.arrayBuffer());
+          if (photoBytes.length === 0 || photoBytes.length > maxImageBytes) {
+            rejectedPhotoIds.push(photo.id);
+            continue;
+          }
+          try {
+            const comparison = await client.send(new CompareFacesCommand({
+              SourceImage: { Bytes: bytes },
+              TargetImage: { Bytes: photoBytes },
+              SimilarityThreshold: photoThreshold,
+              QualityFilter: 'HIGH',
+            }));
+            const similarity = (comparison.FaceMatches ?? []).reduce(
+              (highest, match) => Math.max(highest, Number(match.Similarity ?? 0)),
+              0,
+            );
+            if (similarity < photoThreshold) {
+              rejectedPhotoIds.push(photo.id);
+              await admin.from('profile_photo_face_checks').insert({
+                user_id: user.id,
+                photo_id: photo.id,
+                check_type: 'profile_photo',
+                status: 'rejected',
+                similarity,
+                threshold: photoThreshold,
+                provider_request_id: comparison.$metadata.requestId,
+                failure_reason: 'face_mismatch',
+              });
+            } else {
+              profilePhotos.push({
+                id: photo.id,
+                storage_path: photo.storage_path,
+                is_primary: photo.is_primary,
+                similarity,
+                compare_request_id: comparison.$metadata.requestId ?? null,
+              });
+            }
+          } catch (error) {
+            const awsError = normalizeRekognitionError(error);
+            if (!awsError.code.includes('InvalidParameterException')) throw error;
+            rejectedPhotoIds.push(photo.id);
+          }
+        }
+        if (rejectedPhotoIds.length) {
           await admin.storage.from('identity-selfies').remove([storagePath]);
           return response(422, {
-            code: 'face_mismatch',
-            message: 'The selfie does not match your profile photo.',
+            code: 'profile_photos_rejected',
+            message: 'Replace or remove the indicated photos, then verify the whole profile again.',
+            rejectedPhotoIds,
           });
         }
       }
@@ -325,6 +332,11 @@ Deno.serve(async (request) => {
         ? Math.min(100, Math.max(95, duplicateThresholdValue))
         : 98;
       const collectionId = collectionIdForCountry(countryCode);
+      const testPhone = Deno.env.get('MAPLOV_SHARED_TEST_PHONE') ?? '';
+      const owner = testPhone && isPersonalTestCopy(user.app_metadata, testPhone)
+        ? await personalTestOwner(admin, testPhone)
+        : null;
+      const personalTestCopy = owner !== null && user.id !== owner.id;
       const externalImageId = user.id;
       const lockOwner = crypto.randomUUID();
       let lockHeld = false;
@@ -416,8 +428,7 @@ Deno.serve(async (request) => {
             ? mappedUser !== user.id
             : match.Face?.ExternalImageId !== externalImageId;
         });
-        if (otherMatch && !isWindowCreatedTestAccount(user) &&
-            (upgrading || duplicateAccountBlockActive())) {
+        if (otherMatch && !personalTestCopy) {
           const faceId = otherMatch.Face?.FaceId;
           duplicate = {
             userId: faceId ? usersByFaceId.get(faceId) : undefined,
@@ -526,15 +537,12 @@ Deno.serve(async (request) => {
         };
         const { error: registrationError } = await admin.rpc(
           upgrading
-            ? 'register_indexed_face_reference_upgrade'
+            ? 'register_indexed_face_reference_upgrade_all'
             : 'register_indexed_face_reference',
           upgrading ? {
             ...registrationParams,
-            photo_id_value: primaryPhoto!.id,
-            photo_path_value: primaryPhoto!.storage_path,
-            similarity_value: photoSimilarity,
+            photos_value: profilePhotos,
             threshold_value: photoThreshold,
-            compare_request_id_value: photoCompareRequestId ?? null,
           } : registrationParams,
         );
         if (registrationError) {
@@ -599,7 +607,7 @@ Deno.serve(async (request) => {
           detectFaces: 1,
           searchFacesByImage: searchCallCount,
           indexFaces: indexCallCount,
-          compareFacesDuplicateScan: upgrading ? 1 : 0,
+          compareFacesDuplicateScan: upgrading ? profilePhotos.length : 0,
         });
       }
     } catch (error) {

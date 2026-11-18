@@ -1,5 +1,9 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import {
+  isAllowedPersonalTestEmail,
+  personalTestOwner,
+} from "../_shared/personal_test_account.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -16,18 +20,6 @@ function respond(status: number, body: Record<string, unknown>): Response {
     status,
     headers: { ...cors, "Content-Type": "application/json" },
   });
-}
-
-function testWindow() {
-  const value = Deno.env.get("DUPLICATE_ACCOUNT_BYPASS_UNTIL") ?? "";
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value)) {
-    return { active: false, until: null };
-  }
-  const deadline = Date.parse(value);
-  return {
-    active: Number.isFinite(deadline) && Date.now() < deadline,
-    until: Number.isFinite(deadline) ? value : null,
-  };
 }
 
 function accountRows(value: unknown): Array<Record<string, unknown>> {
@@ -103,17 +95,27 @@ Deno.serve(async (request) => {
       return respond(400, { code: "invalid_request" });
     }
     const action = body.action;
-    const window = testWindow();
+    const admin = createClient(url, serviceKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const owner = await personalTestOwner(
+      admin,
+      Deno.env.get("MAPLOV_SHARED_TEST_PHONE") ?? "",
+    );
     if (action === "status") {
-      return respond(200, { active: window.active, until: window.until });
+      const requestedEmail = String(body.email ?? "").trim().toLowerCase();
+      const requestedPhone = String(body.phone ?? "").trim();
+      return respond(200, {
+        active: owner !== null,
+        eligible: owner !== null &&
+          isAllowedPersonalTestEmail(requestedEmail, owner.email) &&
+          requestedPhone === Deno.env.get("MAPLOV_SHARED_TEST_PHONE"),
+        until: null,
+      });
     }
     if (!["send_registration", "complete_registration", "send_login", "check_login"].includes(action)) {
       return respond(400, { code: "invalid_request" });
     }
-    if (action.endsWith("registration") && !window.active) {
-      return respond(403, { code: "test_window_closed" });
-    }
-
     const phone = String(body.phone ?? "").trim();
     const email = String(body.email ?? "").trim().toLowerCase();
     const code = String(body.code ?? "").trim();
@@ -123,9 +125,11 @@ Deno.serve(async (request) => {
           !CODE.test(code)) {
       return respond(400, { code: "invalid_request" });
     }
-    const admin = createClient(url, serviceKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
+    if (action.endsWith("registration") &&
+        (!owner || phone !== Deno.env.get("MAPLOV_SHARED_TEST_PHONE") ||
+          !isAllowedPersonalTestEmail(email, owner.email))) {
+      return respond(403, { code: "account_unavailable" });
+    }
     const { data: accounts, error: accountsError } = await admin.rpc(
       "test_duplicate_accounts_by_phone",
       { contact_phone: phone },
@@ -137,7 +141,7 @@ Deno.serve(async (request) => {
     const rows = accountRows(accounts);
     if (rows.length === 0) return respond(403, { code: "account_unavailable" });
 
-    if (action.endsWith("registration")) {
+    if (action.endsWith("registration") && email === owner!.email) {
       const { data: sourceExists, error: sourceError } = await admin.rpc(
         "test_duplicate_source_exists",
         { contact_email: email, contact_phone: phone },
@@ -208,7 +212,8 @@ Deno.serve(async (request) => {
             maplov_test_phone_verified: true,
             maplov_contact_phone: phone,
             maplov_contact_email: email,
-            maplov_contact_email_verified: true,
+            maplov_contact_email_verified: false,
+            maplov_sms_fallback_verified: true,
             maplov_test_created_at: new Date().toISOString(),
           },
         });

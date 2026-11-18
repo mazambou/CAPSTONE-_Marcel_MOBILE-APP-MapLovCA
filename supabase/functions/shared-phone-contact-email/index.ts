@@ -58,9 +58,13 @@ Deno.serve(async (request) => {
     const contactEmail = String(
       user.app_metadata?.maplov_contact_email ?? "",
     ).trim().toLowerCase();
-    if (!user.email?.startsWith("shared-") ||
-        !user.email.endsWith("@accounts.maplov.ca") ||
-        user.app_metadata?.maplov_shared_test_phone_verified !== true ||
+    const sharedPhoneCopy = user.email?.startsWith("shared-") &&
+      user.app_metadata?.maplov_shared_test_phone_verified === true;
+    const sameEmailTestCopy = user.email?.startsWith("test-") &&
+      user.app_metadata?.maplov_test_duplicate === true &&
+      user.app_metadata?.maplov_test_phone_verified === true;
+    if (!(sharedPhoneCopy || sameEmailTestCopy) ||
+        !user.email?.endsWith("@accounts.maplov.ca") ||
         user.app_metadata?.maplov_contact_email_verified === true ||
         !emailPattern.test(contactEmail)) {
       return respond(403, "email_verification_unavailable");
@@ -121,17 +125,20 @@ Deno.serve(async (request) => {
     }
     if (valid !== true) return respond(400, "invalid_code");
 
+    const confirmedMetadata = {
+      ...user.app_metadata,
+      maplov_contact_email_verified: true,
+      maplov_contact_email_verified_at: new Date().toISOString(),
+    };
     const { error: updateError } = await admin.auth.admin.updateUserById(
       user.id,
-      {
-        email: contactEmail,
-        email_confirm: true,
-        app_metadata: {
-          ...user.app_metadata,
-          maplov_contact_email_verified: true,
-          maplov_contact_email_verified_at: new Date().toISOString(),
+      sameEmailTestCopy
+        ? { app_metadata: confirmedMetadata }
+        : {
+          email: contactEmail,
+          email_confirm: true,
+          app_metadata: confirmedMetadata,
         },
-      },
     );
     if (updateError) {
       console.error("Contact email confirmation failed", {

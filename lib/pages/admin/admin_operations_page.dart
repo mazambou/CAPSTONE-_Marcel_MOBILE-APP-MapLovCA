@@ -127,21 +127,48 @@ class _AdminPhotosScreenState extends State<AdminPhotosScreen> {
         future: _photos,
         empty: 'No photos found.',
         builder: (item) => Card(
-          child: ListTile(
-            leading: const CircleAvatar(child: Icon(Icons.photo_outlined)),
-            title: Text('Photo ${_adminShortId(item['id'])}'),
-            subtitle: Text(
-              'Owner ${_adminShortId(item['user_id'])} • ${item['moderation_status']}\n'
-              '${item['is_primary'] == true ? 'Profile photo' : 'Album photo'} • '
-              '${item['is_verified'] == true ? 'Verified' : 'Not verified'}',
-            ),
-            isThreeLine: true,
-            trailing: PopupMenuButton<String>(
-              onSelected: (value) => _action(item, value),
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'approve', child: Text('Approve')),
-                PopupMenuItem(value: 'verify', child: Text('Verify')),
-                PopupMenuItem(value: 'delete', child: Text('Delete')),
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Row(
+              children: [
+                Expanded(
+                  flex: 1,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: AspectRatio(
+                      aspectRatio: 1,
+                      child: mediaImage(
+                        item['url'] as String,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  flex: 2,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Photo ${_adminShortId(item['id'])}'),
+                      Text(
+                        'Owner ${_adminShortId(item['user_id'])} • ${item['moderation_status']}',
+                      ),
+                      Text(
+                        '${item['is_primary'] == true ? 'Profile photo' : 'Album photo'} • '
+                        '${item['is_verified'] == true ? 'Verified' : 'Not verified'}',
+                      ),
+                    ],
+                  ),
+                ),
+                PopupMenuButton<String>(
+                  onSelected: (value) => _action(item, value),
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'approve', child: Text('Approve')),
+                    PopupMenuItem(value: 'verify', child: Text('Verify')),
+                    PopupMenuItem(value: 'delete', child: Text('Delete')),
+                  ],
+                ),
               ],
             ),
           ),

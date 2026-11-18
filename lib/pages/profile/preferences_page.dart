@@ -21,6 +21,8 @@ class _PreferencesScreenState extends State<PreferencesScreen> {
   String relationshipGoal = 'Any';
   String language = 'Any language';
   String personality = 'Any personality';
+  Set<String> selectedBodyTypes = <String>{};
+  bool showSilhouetteChoices = false;
   bool requiredLanguage = false;
   bool requiredGoal = false;
   bool loading = true;
@@ -89,6 +91,8 @@ class _PreferencesScreenState extends State<PreferencesScreen> {
       relationshipGoal = saved.relationshipGoals.firstOrNull ?? 'Any';
       language = saved.languages.firstOrNull ?? 'Any language';
       personality = saved.personalities.firstOrNull ?? 'Any personality';
+      selectedBodyTypes = saved.bodyTypes.toSet();
+      showSilhouetteChoices = selectedBodyTypes.isNotEmpty;
       preferredCountry = loadedPreferredCountry;
       preferredRegion = loadedPreferredRegion;
       residenceCountry = loadedResidenceCountry;
@@ -234,6 +238,10 @@ class _PreferencesScreenState extends State<PreferencesScreen> {
       );
       return;
     }
+    if (selectedBodyTypes.isNotEmpty && !premiumPlus) {
+      await _showSilhouettePlans();
+      return;
+    }
     final completingRegistration =
         !AuthService.instance.isConfigured ||
         AuthService.instance.requiresPreferencesCompletion;
@@ -311,7 +319,7 @@ class _PreferencesScreenState extends State<PreferencesScreen> {
           originCities: savedOriginCities,
           originCityIds: savedFilters.originCityIds,
           religions: savedFilters.religions,
-          bodyTypes: savedFilters.bodyTypes
+          bodyTypes: selectedBodyTypes
               .where(
                 (value) =>
                     _bodyTypeAllowedForSoughtGender(value, soughtGender!),
@@ -369,6 +377,48 @@ class _PreferencesScreenState extends State<PreferencesScreen> {
       }
     } finally {
       if (mounted) setState(() => saving = false);
+    }
+  }
+
+  Future<void> _openSilhouetteChoices() async {
+    if (showSilhouetteChoices) return;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(dialogContext.tr('Silhouette search')),
+        content: Text(
+          dialogContext.tr(
+            'Only Premium Plus and Premium VIP members can search by silhouette. You can choose silhouettes now and view the eligible plans after validating your selection.',
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+    if (accepted == true && mounted) {
+      setState(() => showSilhouetteChoices = true);
+    }
+  }
+
+  Future<void> _showSilhouettePlans() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const PremiumScreen(onlySilhouettePlans: true),
+      ),
+    );
+    final subscription = await MapLovRepository.instance.subscriptionInfo();
+    if (mounted) setState(() => premiumPlus = subscription.isPremium);
+  }
+
+  void _selectSilhouettes(Set<String> values) {
+    setState(() => selectedBodyTypes = values);
+    if (values.isNotEmpty && !premiumPlus) {
+      unawaited(_showSilhouettePlans());
     }
   }
 
@@ -668,11 +718,11 @@ class _PreferencesScreenState extends State<PreferencesScreen> {
   Widget _upcomingArrivalsSection() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      const _SectionTitle('✈️ Arrive bientôt'),
+      _SectionTitle(context.tr('✈️ Coming soon')),
       Text(
-        vipAvailable
-            ? 'Choose up to 3 destinations. Only members in those destinations see your arrival badge and travel details.'
-            : 'VIP members can appear in up to 3 future destinations without changing their real residence.',
+        context.tr(
+          'If you plan to travel to the locations selected above, use this section to meet people there before you arrive. Your real residence stays unchanged.',
+        ),
         style: const TextStyle(color: AppColors.grayText),
       ),
       const SizedBox(height: 10),
@@ -753,6 +803,25 @@ class _PreferencesScreenState extends State<PreferencesScreen> {
         max: 80,
         onChanged: (value) => setState(() => ages = value),
       ),
+      const _SectionTitle('Silhouette search'),
+      if (!showSilhouetteChoices)
+        OutlinedButton.icon(
+          key: const Key('open_registration_silhouettes'),
+          onPressed: _openSilhouetteChoices,
+          icon: const Icon(Icons.accessibility_new_outlined),
+          label: Text(context.tr('Choose silhouettes')),
+        )
+      else
+        _BodyTypeSelector(
+          selected: selectedBodyTypes,
+          onChanged: _selectSilhouettes,
+          enabledGalleries: soughtGender == null
+              ? const <String>{}
+              : _enabledBodyGalleries({soughtGender!}),
+          multiple: true,
+          requireValidation: true,
+          prompt: 'Choose the body shapes you would like to meet',
+        ),
       const _SectionTitle('Search location'),
       if (loadingGeography) const LinearProgressIndicator(),
       if (geographyError != null)
@@ -779,7 +848,7 @@ class _PreferencesScreenState extends State<PreferencesScreen> {
         onCountryChanged: (value) => unawaited(_changePreferredCountry(value)),
         onRegionChanged: (value) => unawaited(_changePreferredRegion(value)),
       ),
-      _upcomingArrivalsSection(),
+      if (searchMode != 'Near me') _upcomingArrivalsSection(),
       const _SectionTitle('Compatibility priorities'),
       DropdownButtonFormField<String>(
         initialValue: relationshipGoal,

@@ -14,6 +14,7 @@ class _VerifyPhoneScreenState extends State<VerifyPhoneScreen> {
   bool _verifying = false;
   bool _savingPhone = false;
   bool _codeSent = false;
+  bool _contactAlreadyLinked = false;
   String? _message;
   bool _messageIsError = false;
   String? _phone;
@@ -86,6 +87,7 @@ class _VerifyPhoneScreenState extends State<VerifyPhoneScreen> {
     setState(() {
       _sending = true;
       _message = null;
+      _contactAlreadyLinked = false;
     });
     if (_phone == null || _phone!.isEmpty) {
       setState(() {
@@ -115,6 +117,7 @@ class _VerifyPhoneScreenState extends State<VerifyPhoneScreen> {
         setState(() {
           _message = AuthService.instance.messageFor(error);
           _messageIsError = true;
+          _contactAlreadyLinked = error is ContactAlreadyLinkedException;
         });
       }
     } finally {
@@ -131,6 +134,7 @@ class _VerifyPhoneScreenState extends State<VerifyPhoneScreen> {
   }
 
   Future<void> _verify() async {
+    if (_verifying) return;
     final code = _codeController.text.trim();
     if (!RegExp(r'^\d{6}$').hasMatch(code)) {
       setState(() {
@@ -157,6 +161,7 @@ class _VerifyPhoneScreenState extends State<VerifyPhoneScreen> {
         setState(() {
           _message = AuthService.instance.messageFor(error);
           _messageIsError = true;
+          _contactAlreadyLinked = error is ContactAlreadyLinkedException;
         });
       }
     } finally {
@@ -254,13 +259,20 @@ class _VerifyPhoneScreenState extends State<VerifyPhoneScreen> {
         if (_message != null) ...[
           const SizedBox(height: 8),
           Text(
-            _message!,
+            context.tr(_message!),
             textAlign: TextAlign.center,
             style: TextStyle(
               color: _messageIsError ? AppColors.error : AppColors.grayText,
             ),
           ),
         ],
+        if (_contactAlreadyLinked)
+          TextButton(
+            key: const Key('recover_phone_account'),
+            onPressed: () =>
+                Navigator.pushNamed(context, AppRoutes.forgotPassword),
+            child: Text(context.tr('Recover the existing account')),
+          ),
         const SizedBox(height: 18),
         if (!skipsSms) ...[
           _PrimaryButton(

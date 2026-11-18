@@ -75,6 +75,7 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                   (user) =>
                       '${user['first_name'] ?? ''} ${user['city'] ?? ''} '
                               '${user['status'] ?? ''} ${user['role'] ?? ''} '
+                              '${user['profile_completed_at'] == null ? 'Incomplet' : 'Complété'} '
                               '${user['id'] ?? ''}'
                           .toLowerCase()
                           .contains(query),
@@ -90,7 +91,9 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                         user['first_name'] as String? ?? 'MapLov member',
                       ),
                       subtitle: Text(
-                        '${user['city'] ?? ''} • ${user['status']} • ${user['role']}',
+                        '${user['city'] ?? ''} • '
+                        '${user['profile_completed_at'] == null ? 'Incomplet' : 'Complété'}'
+                        '${user['status'] == 'active' ? '' : ' • ${user['status']}'}',
                       ),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: () => _openDetails(user),

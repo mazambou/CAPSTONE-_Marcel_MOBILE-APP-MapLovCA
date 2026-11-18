@@ -52,11 +52,13 @@ class UserProfile {
     this.bio = '',
     this.photoUrls = const [],
     this.photoIds = const [],
+    this.photoVerifiedFlags = const [],
     this.photoLikeCounts = const [],
     this.photoSuperLikeCounts = const [],
     this.photoCommentCounts = const [],
     this.photoCreatedAts = const [],
     this.isVerified = false,
+    this.isFaceVerified = false,
     this.isVip = false,
     this.gender = '',
     this.languages = const [],
@@ -111,11 +113,13 @@ class UserProfile {
   final String bio;
   final List<String> photoUrls;
   final List<String> photoIds;
+  final List<bool> photoVerifiedFlags;
   final List<int> photoLikeCounts;
   final List<int> photoSuperLikeCounts;
   final List<int> photoCommentCounts;
   final List<DateTime?> photoCreatedAts;
   final bool isVerified;
+  final bool isFaceVerified;
   final bool isVip;
   final String gender;
   final List<String> languages;
@@ -145,6 +149,10 @@ class UserProfile {
   final DateTime? arrivalMonth;
 
   bool get isArrivingSoon => arrivalCountry.isNotEmpty;
+
+  bool photoIsVerified(int index) => index < photoVerifiedFlags.length
+      ? photoVerifiedFlags[index]
+      : index == 0 && isPhotoVerified;
 
   String get arrivalDestinationLabel {
     final parts = <String>[

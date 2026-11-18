@@ -1,7 +1,9 @@
 part of '../../app.dart';
 
 class PremiumScreen extends StatelessWidget {
-  const PremiumScreen({super.key});
+  const PremiumScreen({super.key, this.onlySilhouettePlans = false});
+
+  final bool onlySilhouettePlans;
 
   static const _plans = [
     _PremiumPlan(
@@ -95,72 +97,88 @@ class PremiumScreen extends StatelessWidget {
                     children: [
                       _PremiumHeader(isWide: isWide),
                       const SizedBox(height: 22),
-                      const _StoreCatalog(),
-                      const SizedBox(height: 28),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          'Comparer les niveaux',
+                      if (onlySilhouettePlans) ...[
+                        Text(
+                          context.tr('Plans for silhouette search'),
                           style: Theme.of(context).textTheme.headlineSmall
                               ?.copyWith(fontWeight: FontWeight.w800),
                         ),
-                      ),
-                      const SizedBox(height: 16),
-                      if (isWide)
-                        IntrinsicHeight(
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: _plans
-                                .map(
-                                  (plan) => Expanded(
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 7,
-                                      ),
-                                      child: _PremiumPlanCard(
-                                        plan: plan,
-                                        isWide: true,
-                                      ),
-                                    ),
-                                  ),
-                                )
-                                .toList(),
-                          ),
-                        )
-                      else
-                        ..._plans.map(
-                          (plan) => Padding(
-                            padding: const EdgeInsets.only(bottom: 16),
-                            child: _PremiumPlanCard(plan: plan),
+                        const SizedBox(height: 8),
+                        Text(
+                          context.tr(
+                            'Premium Plus and Premium VIP include silhouette search.',
                           ),
                         ),
-                      const SizedBox(height: 8),
-                      const _PremiumSecurityCard(),
-                      const SizedBox(height: 20),
-                      const Wrap(
-                        alignment: WrapAlignment.center,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Icon(
-                            Icons.favorite,
-                            color: AppColors.deepPink,
-                            size: 21,
+                        const SizedBox(height: 18),
+                      ],
+                      _StoreCatalog(onlySilhouettePlans: onlySilhouettePlans),
+                      if (!onlySilhouettePlans) ...[
+                        const SizedBox(height: 28),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            'Comparer les niveaux',
+                            style: Theme.of(context).textTheme.headlineSmall
+                                ?.copyWith(fontWeight: FontWeight.w800),
                           ),
-                          SizedBox(width: 8),
-                          Text(
-                            'MapLov',
-                            style: TextStyle(
-                              color: AppColors.deepPink,
-                              fontWeight: FontWeight.w800,
-                              fontSize: 16,
+                        ),
+                        const SizedBox(height: 16),
+                        if (isWide)
+                          IntrinsicHeight(
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: _plans
+                                  .map(
+                                    (plan) => Expanded(
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 7,
+                                        ),
+                                        child: _PremiumPlanCard(
+                                          plan: plan,
+                                          isWide: true,
+                                        ),
+                                      ),
+                                    ),
+                                  )
+                                  .toList(),
+                            ),
+                          )
+                        else
+                          ..._plans.map(
+                            (plan) => Padding(
+                              padding: const EdgeInsets.only(bottom: 16),
+                              child: _PremiumPlanCard(plan: plan),
                             ),
                           ),
-                          Text(
-                            ' – Connecting hearts, everywhere.',
-                            style: TextStyle(color: AppColors.grayText),
-                          ),
-                        ],
-                      ),
+                        const SizedBox(height: 8),
+                        const _PremiumSecurityCard(),
+                        const SizedBox(height: 20),
+                        const Wrap(
+                          alignment: WrapAlignment.center,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.favorite,
+                              color: AppColors.deepPink,
+                              size: 21,
+                            ),
+                            SizedBox(width: 8),
+                            Text(
+                              'MapLov',
+                              style: TextStyle(
+                                color: AppColors.deepPink,
+                                fontWeight: FontWeight.w800,
+                                fontSize: 16,
+                              ),
+                            ),
+                            Text(
+                              ' – Connecting hearts, everywhere.',
+                              style: TextStyle(color: AppColors.grayText),
+                            ),
+                          ],
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -756,7 +774,9 @@ class _StoreCatalogItem {
 }
 
 class _StoreCatalog extends StatefulWidget {
-  const _StoreCatalog();
+  const _StoreCatalog({this.onlySilhouettePlans = false});
+
+  final bool onlySilhouettePlans;
 
   @override
   State<_StoreCatalog> createState() => _StoreCatalogState();
@@ -1190,7 +1210,9 @@ class _StoreCatalogState extends State<_StoreCatalog> {
       future: _subscription,
       builder: (context, snapshot) {
         final subscription = snapshot.data ?? const SubscriptionInfo();
-        const visibleItems = items;
+        final visibleItems = widget.onlySilhouettePlans
+            ? items.where((item) => item.product.isSubscription).toList()
+            : items;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1218,16 +1240,12 @@ class _StoreCatalogState extends State<_StoreCatalog> {
                     color: Color(0xFF168447),
                   ),
                   title: Text(
-                    subscription.isPromotionalVip
-                        ? 'Votre accès actuel : VIP fondateur offert'
-                        : 'Votre abonnement actuel : MapLov ${subscription.displayName}',
+                    'Votre abonnement actuel : MapLov ${subscription.displayName}',
                     style: const TextStyle(fontWeight: FontWeight.w900),
                   ),
                   subtitle: Text(
-                    subscription.isPromotionalVip
-                        ? '${subscription.promotionMemberCount}/${subscription.promotionThreshold} membres • '
-                              'Au 1 001ᵉ compte, votre forfait ${subscription.baseDisplayName} reprendra automatiquement.'
-                        : subscription.renewsAt == null
+                    subscription.isPromotionalVip ||
+                            subscription.renewsAt == null
                         ? 'Actif sur votre compte'
                         : 'Accès jusqu’au ${DateFormat.yMMMd().format(subscription.renewsAt!)}',
                   ),
@@ -1242,46 +1260,47 @@ class _StoreCatalogState extends State<_StoreCatalog> {
               ),
             ],
             const SizedBox(height: 14),
-            Wrap(
-              spacing: 12,
-              runSpacing: 10,
-              children: [
-                FutureBuilder<int>(
-                  future: _superLikes,
-                  builder: (context, balance) => Chip(
-                    avatar: const Icon(
-                      Icons.favorite_rounded,
-                      color: AppColors.deepPink,
-                    ),
-                    label: Text(
-                      '${balance.data ?? 0} Super Like${(balance.data ?? 0) == 1 ? '' : 's'} disponible${(balance.data ?? 0) == 1 ? '' : 's'}',
-                    ),
-                  ),
-                ),
-                FutureBuilder<List<Map<String, dynamic>>>(
-                  future: _entitlements,
-                  builder: (context, entitlements) {
-                    final activeBoost = (entitlements.data ?? const [])
-                        .where((item) => item['entitlement_kind'] == 'boost')
-                        .firstOrNull;
-                    final expiry = DateTime.tryParse(
-                      activeBoost?['expires_at']?.toString() ?? '',
-                    );
-                    return Chip(
+            if (!widget.onlySilhouettePlans)
+              Wrap(
+                spacing: 12,
+                runSpacing: 10,
+                children: [
+                  FutureBuilder<int>(
+                    future: _superLikes,
+                    builder: (context, balance) => Chip(
                       avatar: const Icon(
-                        Icons.rocket_launch_rounded,
+                        Icons.favorite_rounded,
                         color: AppColors.deepPink,
                       ),
                       label: Text(
-                        expiry == null
-                            ? 'Aucun Boost actif'
-                            : 'Boost actif jusqu’à ${DateFormat.Hm().format(expiry)}',
+                        '${balance.data ?? 0} Super Like${(balance.data ?? 0) == 1 ? '' : 's'} disponible${(balance.data ?? 0) == 1 ? '' : 's'}',
                       ),
-                    );
-                  },
-                ),
-              ],
-            ),
+                    ),
+                  ),
+                  FutureBuilder<List<Map<String, dynamic>>>(
+                    future: _entitlements,
+                    builder: (context, entitlements) {
+                      final activeBoost = (entitlements.data ?? const [])
+                          .where((item) => item['entitlement_kind'] == 'boost')
+                          .firstOrNull;
+                      final expiry = DateTime.tryParse(
+                        activeBoost?['expires_at']?.toString() ?? '',
+                      );
+                      return Chip(
+                        avatar: const Icon(
+                          Icons.rocket_launch_rounded,
+                          color: AppColors.deepPink,
+                        ),
+                        label: Text(
+                          expiry == null
+                              ? 'Aucun Boost actif'
+                              : 'Boost actif jusqu’à ${DateFormat.Hm().format(expiry)}',
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
             const SizedBox(height: 24),
             for (final category in const [
               'Abonnements',

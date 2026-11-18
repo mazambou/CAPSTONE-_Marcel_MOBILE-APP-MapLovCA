@@ -69,6 +69,15 @@ class RegistrationSmsException implements Exception {
   String toString() => message;
 }
 
+class ContactAlreadyLinkedException implements Exception {
+  const ContactAlreadyLinkedException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 class AuthService {
   AuthService._();
 
@@ -196,7 +205,9 @@ class AuthService {
 
   bool get isSharedPhoneEmailPending {
     final metadata = _client?.auth.currentUser?.appMetadata;
-    return metadata?['maplov_shared_test_phone_verified'] == true &&
+    return (metadata?['maplov_shared_test_phone_verified'] == true ||
+            metadata?['maplov_test_duplicate'] == true &&
+                metadata?['maplov_test_phone_verified'] == true) &&
         metadata?['maplov_contact_email_verified'] != true;
   }
 
@@ -536,6 +547,12 @@ class AuthService {
           'legal_accepted_at': legalAcceptedAt.toUtc().toIso8601String(),
         },
       );
+      if (response.session == null &&
+          response.user?.identities?.isEmpty == true) {
+        throw const ContactAlreadyLinkedException(
+          'This email address is already linked to a MapLov account.',
+        );
+      }
       if (response.session == null) {
         _pendingRegistrationPassword = password;
         try {
@@ -570,6 +587,27 @@ class AuthService {
         body: {'action': 'status'},
       );
       return response.data is Map && response.data['active'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> isPersonalTestRegistrationCandidate({
+    required String email,
+    required String phone,
+  }) async {
+    final client = _client;
+    if (client == null) return false;
+    try {
+      final response = await client.functions.invoke(
+        'test-duplicate-accounts',
+        body: {
+          'action': 'status',
+          'email': email.trim().toLowerCase(),
+          'phone': phone.trim(),
+        },
+      );
+      return response.data is Map && response.data['eligible'] == true;
     } catch (_) {
       return false;
     }
@@ -643,7 +681,17 @@ class AuthService {
     if (result['code'] != 'account_created' || alias is! String) {
       throw RegistrationSmsException(_registrationSmsMessage(result['code']));
     }
-    await signIn(identifier: alias, password: password, rememberSession: true);
+    _skipNextEmailReminder = true;
+    try {
+      await signIn(
+        identifier: alias,
+        password: password,
+        rememberSession: true,
+      );
+    } catch (_) {
+      _skipNextEmailReminder = false;
+      rethrow;
+    }
   }
 
   Future<void> sendAccountSelectionCode(String phone) async {
@@ -1080,7 +1128,7 @@ class AuthService {
       throw const AuthException('No phone number is attached to this account.');
     }
     if (isPhoneVerified) return;
-    await client.functions.invoke('bright-processor', body: {'phone': phone});
+    await _requestPhoneCode(client, phone);
   }
 
   Future<void> resendPhoneVerification() async {
@@ -1095,7 +1143,40 @@ class AuthService {
     if (phone == null || phone.isEmpty) {
       throw const AuthException('No phone number is attached to this account.');
     }
-    await client.functions.invoke('bright-processor', body: {'phone': phone});
+    await _requestPhoneCode(client, phone);
+  }
+
+  Future<void> _requestPhoneCode(SupabaseClient client, String phone) async {
+    try {
+      final response = await client.functions.invoke(
+        'bright-processor',
+        body: {'phone': phone},
+      );
+      if (response.data is! Map || response.data['status'] != 'pending') {
+        throw const RegistrationSmsException(
+          'The SMS code could not be sent. Try again.',
+        );
+      }
+    } on FunctionException catch (error) {
+      if (_phoneAlreadyLinkedError(error)) {
+        throw const ContactAlreadyLinkedException(
+          'This phone number is already linked to another MapLov account.',
+        );
+      }
+      rethrow;
+    }
+  }
+
+  bool _phoneAlreadyLinkedError(FunctionException error) {
+    final details = error.details;
+    if (details is Map) {
+      return details['error'] ==
+          'This phone number is already linked to another account';
+    }
+    return details is String &&
+        details.contains(
+          'This phone number is already linked to another account',
+        );
   }
 
   Future<void> verifyPhone(String code) async {
@@ -1116,12 +1197,9 @@ class AuthService {
         body: {'phone': phone, 'code': code.trim()},
       );
     } on FunctionException catch (error) {
-      final details = error.details;
-      if (details is Map &&
-          details['error'] ==
-              'This phone number is already linked to another account') {
-        throw const RegistrationSmsException(
-          'This phone number is already linked to another MapLov account. Sign in to that account.',
+      if (_phoneAlreadyLinkedError(error)) {
+        throw const ContactAlreadyLinkedException(
+          'This phone number is already linked to another MapLov account.',
         );
       }
       rethrow;
@@ -1284,6 +1362,7 @@ class AuthService {
   }
 
   String messageFor(Object error) {
+    if (error is ContactAlreadyLinkedException) return error.message;
     if (error is AccountDeletionException) return error.message;
     if (error is RegistrationSmsException) return error.message;
     final raw = error is AuthException ? error.message : error.toString();

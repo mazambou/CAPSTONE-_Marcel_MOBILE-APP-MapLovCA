@@ -12,11 +12,13 @@ class LocaleService extends ChangeNotifier {
 
   Future<void> load({Locale? deviceLocale}) async {
     final code = (await SharedPreferences.getInstance()).getString(_key);
-    _locale = resolveInitialLocale(
+    final resolved = resolveInitialLocale(
       savedLanguageCode: code,
       deviceLocale:
           deviceLocale ?? WidgetsBinding.instance.platformDispatcher.locale,
     );
+    if (_locale == resolved) return;
+    _locale = resolved;
     notifyListeners();
   }
 
@@ -35,9 +37,11 @@ class LocaleService extends ChangeNotifier {
 
   Future<void> setLanguage(String code) async {
     if (code != 'en' && code != 'fr') return;
-    _locale = Locale(code);
+    final selected = Locale(code);
+    final changed = selected != _locale;
+    _locale = selected;
     await (await SharedPreferences.getInstance()).setString(_key, code);
-    notifyListeners();
+    if (changed) notifyListeners();
   }
 }
 
@@ -415,6 +419,11 @@ class MapLovLocalizations {
     'Phone number (+country code)': 'Numéro de téléphone (+indicatif pays)',
     'Current city of residence name': 'Nom de la ville de résidence',
     'Photo not verified': 'Photo non vérifiée',
+    'Profile not verified': 'Profil non vérifié',
+    'Verify my profile': 'Vérifier mon profil',
+    'Your photos have not been face verified. Verify your profile and all its photos together whenever you choose.':
+        'Vos photos ne sont pas encore vérifiées par comparaison faciale. Vous pouvez vérifier votre profil et toutes ses photos en une seule fois quand vous le souhaitez.',
+    'Replace or remove this photo': 'Remplacer ou retirer cette photo',
     'Your profile photo has not been face verified. You can verify it whenever you choose.':
         'Votre photo de profil n’a pas été vérifiée par comparaison faciale. Vous pouvez la vérifier quand vous le souhaitez.',
     'Verify my photo': 'Vérifier ma photo',
@@ -448,7 +457,8 @@ class MapLovLocalizations {
     'Notifications': 'Notifications',
     'Edit profile': 'Modifier le profil',
     'Manage photos': 'Gérer les photos',
-    'Photo under moderation': 'Photo en cours de modération',
+    'Photo under moderation': 'Photo en cours d’examen',
+    'Profile under review': 'Profil en cours d’examen',
     'Report': 'Signaler',
     'Report this photo?': 'Signaler cette photo ?',
     'Photo reported for review.': 'Photo signalée pour vérification.',
@@ -517,6 +527,8 @@ class MapLovLocalizations {
     'Education': 'Études',
     'Discoverable': 'Visible dans Découvrir',
     'Profile verified': 'Profil vérifié',
+    'Verified': 'Vérifié',
+    'Not verified': 'Non vérifié',
     'Profile completed': 'Profil complété',
     'Safety and account activity': 'Sécurité et activité du compte',
     'Profile photos': 'Photos du profil',
@@ -639,6 +651,20 @@ class MapLovLocalizations {
     'Men': 'Hommes',
     'Non-binary': 'Non binaire',
     'All silhouettes': 'Toutes les silhouettes',
+    'Silhouette search': 'Recherche par silhouette',
+    'Choose silhouettes': 'Choisir des silhouettes',
+    'Recover the existing account': 'Récupérer le compte existant',
+    'This phone number is already linked to another MapLov account.':
+        'Ce numéro de téléphone est déjà associé à un autre compte MapLov.',
+    'This email address is already linked to a MapLov account.':
+        'Cette adresse courriel est déjà associée à un compte MapLov.',
+    'Plans for silhouette search': 'Forfaits pour la recherche par silhouette',
+    'Premium Plus and Premium VIP include silhouette search.':
+        'Premium Plus et Premium VIP comprennent la recherche par silhouette.',
+    'Only Premium Plus and Premium VIP members can search by silhouette. You can choose silhouettes now and view the eligible plans after validating your selection.':
+        'Seuls les abonnés Premium Plus et Premium VIP peuvent rechercher des profils par silhouette. Choisissez les silhouettes souhaitées; les forfaits admissibles seront affichés après validation.',
+    'If you plan to travel to the locations selected above, use this section to meet people there before you arrive. Your real residence stays unchanged.':
+        'Si vous prévoyez de vous rendre dans les localités choisies ci-dessus, utilisez cette section pour y faire des rencontres avant votre arrivée. Votre lieu de résidence réel ne change pas.',
     'Feminine silhouette': 'Silhouette féminine',
     'Masculine silhouette': 'Silhouette masculine',
     'No preference': 'Aucune préférence',
@@ -1107,6 +1133,24 @@ class MapLovLocalizations {
     'Create your profile': 'Créer votre profil',
     'Add profile photo': 'Ajouter une photo de profil',
     'Profile photo': 'Photo de profil',
+    'Required before Discover': 'Obligatoire avant Découvrir',
+    'Later': 'Plus tard',
+    'Add a profile photo to open Discover':
+        'Ajoutez une photo de profil pour ouvrir Découvrir',
+    'Profiles remain hidden until you add an accepted main profile photo.':
+        'Les profils restent masqués jusqu’à l’ajout d’une photo de profil principale acceptée.',
+    'Unable to check your profile photo.':
+        'Impossible de vérifier votre photo de profil.',
+    'Add a real public profile photo now or before opening Discover. It will not be face matched.':
+        'Ajoutez une véritable photo de profil publique maintenant ou avant d’ouvrir Découvrir. Elle ne sera pas comparée à un visage.',
+    'Add a real public profile photo. It will not be face matched.':
+        'Ajoutez une véritable photo de profil publique. Elle ne sera pas comparée à un visage.',
+    'Add a real profile photo now or before opening Discover. The private selfie is never used as your public photo.':
+        'Ajoutez une véritable photo de profil maintenant ou avant d’ouvrir Découvrir. Le selfie privé n’est jamais utilisé comme photo publique.',
+    'Add a real profile photo. The private selfie is never used as your public photo.':
+        'Ajoutez une véritable photo de profil. Le selfie privé n’est jamais utilisé comme photo publique.',
+    'Verify your Québec residence before continuing.':
+        'Vérifiez votre résidence au Québec avant de continuer.',
     'Private reference selfie': 'Selfie privé de référence',
     'Take selfie': 'Prendre un selfie',
     'Identity selfie verified': 'Selfie d’identité vérifié',
@@ -1865,6 +1909,8 @@ class MapLovLocalizations {
           'Impossible de mettre à jour votre position',
       'Unable to update international discovery':
           'Impossible de mettre à jour la découverte internationale',
+      'Unable to verify the profile photo':
+          'Impossible de vérifier la photo du profil',
     };
     for (final entry in errorActions.entries) {
       if (value == entry.key) return entry.value;

@@ -3990,6 +3990,19 @@ class MapLovRepository {
     return Map<String, dynamic>.from(value as Map);
   }
 
+  /// Dedicated read-only RPCs restrict access to the single approved test account.
+  Future<List<Map<String, dynamic>>> adminTestChats({
+    String? conversationId,
+    int offset = 0,
+  }) async {
+    if (!isLive) return [];
+    final result = await _client!.rpc(
+      'admin_test_account_chats',
+      params: {'conversation_id_value': conversationId, 'offset_value': offset},
+    );
+    return List<Map<String, dynamic>>.from(result as List);
+  }
+
   Future<List<Map<String, dynamic>>> adminProfiles() async {
     if (!isLive) return [];
     return List<Map<String, dynamic>>.from(

@@ -512,6 +512,17 @@ class MapLovLocalizations {
     'Only reports that still require an administrative decision are shown.':
         'Seuls les signalements nécessitant encore une décision administrative sont affichés.',
     'User management': 'Gestion des utilisateurs',
+    'Test account chats': 'Chats du compte test',
+    'Read-only test account conversations':
+        'Conversations du compte test en lecture seule',
+    'No conversations yet.': 'Aucune conversation pour le moment.',
+    'No messages yet.': 'Aucun message pour le moment.',
+    'Unable to load chats.': 'Impossible de charger les chats.',
+    'Load more chats': 'Charger plus de chats',
+    'Load more messages': 'Charger plus de messages',
+    'Test account': 'Compte test',
+    'Deleted message': 'Message supprimé',
+    'Attachment': 'Pièce jointe',
     'User details': 'Informations détaillées de l’utilisateur',
     'Identity and contact': 'Identité et coordonnées',
     'Account ID': 'Identifiant du compte',

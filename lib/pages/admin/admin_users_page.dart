@@ -9,6 +9,7 @@ class AdminUsersScreen extends StatefulWidget {
 class _AdminUsersScreenState extends State<AdminUsersScreen> {
   late Future<List<Map<String, dynamic>>> users;
   String query = '';
+  bool _testChats = false;
 
   @override
   void initState() {
@@ -44,66 +45,85 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
   Widget build(BuildContext context) => _AppPage(
     title: 'User management',
     children: [
-      const Text(
-        'Only administrators can change account status. Every action is written to the audit log.',
-        style: TextStyle(color: AppColors.grayText),
+      Wrap(
+        spacing: 8,
+        children: [
+          ChoiceChip(
+            label: const Text('Users'),
+            selected: !_testChats,
+            onSelected: (_) => setState(() => _testChats = false),
+          ),
+          ChoiceChip(
+            label: const Text('Test account chats'),
+            selected: _testChats,
+            onSelected: (_) => setState(() => _testChats = true),
+          ),
+        ],
       ),
-      TextField(
-        decoration: InputDecoration(
-          hintText: context.tr('Search users'),
-          prefixIcon: const Icon(Icons.search),
+      if (_testChats)
+        const AdminTestChatsPanel()
+      else ...[
+        const Text(
+          'Only administrators can change account status. Every action is written to the audit log.',
+          style: TextStyle(color: AppColors.grayText),
         ),
-        onChanged: (value) =>
-            setState(() => query = value.trim().toLowerCase()),
-      ),
-      FutureBuilder<List<Map<String, dynamic>>>(
-        future: users,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snapshot.hasError) {
-            return Text('Access denied or unavailable: ${snapshot.error}');
-          }
-          final items = snapshot.data ?? const <Map<String, dynamic>>[];
-          if (items.isEmpty) {
-            return const Text('No user data is available in demo mode.');
-          }
-          return Column(
-            children: items
-                .where(
-                  (user) =>
-                      '${user['first_name'] ?? ''} ${user['city'] ?? ''} '
-                              '${user['status'] ?? ''} ${user['role'] ?? ''} '
-                              '${user['profile_completed_at'] == null ? 'Incomplet' : 'Complété'} '
-                              '${user['id'] ?? ''}'
-                          .toLowerCase()
-                          .contains(query),
-                )
-                .map(
-                  (user) => Card(
-                    child: ListTile(
-                      key: Key('admin_user_${user['id']}'),
-                      leading: const CircleAvatar(
-                        child: Icon(Icons.person_outline),
+        TextField(
+          decoration: InputDecoration(
+            hintText: context.tr('Search users'),
+            prefixIcon: const Icon(Icons.search),
+          ),
+          onChanged: (value) =>
+              setState(() => query = value.trim().toLowerCase()),
+        ),
+        FutureBuilder<List<Map<String, dynamic>>>(
+          future: users,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            if (snapshot.hasError) {
+              return Text('Access denied or unavailable: ${snapshot.error}');
+            }
+            final items = snapshot.data ?? const <Map<String, dynamic>>[];
+            if (items.isEmpty) {
+              return const Text('No user data is available in demo mode.');
+            }
+            return Column(
+              children: items
+                  .where(
+                    (user) =>
+                        '${user['first_name'] ?? ''} ${user['city'] ?? ''} '
+                                '${user['status'] ?? ''} ${user['role'] ?? ''} '
+                                '${user['profile_completed_at'] == null ? 'Incomplet' : 'Complété'} '
+                                '${user['id'] ?? ''}'
+                            .toLowerCase()
+                            .contains(query),
+                  )
+                  .map(
+                    (user) => Card(
+                      child: ListTile(
+                        key: Key('admin_user_${user['id']}'),
+                        leading: const CircleAvatar(
+                          child: Icon(Icons.person_outline),
+                        ),
+                        title: Text(
+                          user['first_name'] as String? ?? 'MapLov member',
+                        ),
+                        subtitle: Text(
+                          '${user['city'] ?? ''} • '
+                          '${user['profile_completed_at'] == null ? 'Incomplet' : 'Complété'}'
+                          '${user['status'] == 'active' ? '' : ' • ${user['status']}'}',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _openDetails(user),
                       ),
-                      title: Text(
-                        user['first_name'] as String? ?? 'MapLov member',
-                      ),
-                      subtitle: Text(
-                        '${user['city'] ?? ''} • '
-                        '${user['profile_completed_at'] == null ? 'Incomplet' : 'Complété'}'
-                        '${user['status'] == 'active' ? '' : ' • ${user['status']}'}',
-                      ),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => _openDetails(user),
                     ),
-                  ),
-                )
-                .toList(),
-          );
-        },
-      ),
+                  )
+                  .toList(),
+            );
+          },
+        ),
+      ],
     ],
   );
 }

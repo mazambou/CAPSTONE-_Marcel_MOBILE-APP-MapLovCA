@@ -107,6 +107,7 @@ part 'pages/notifications/notifications_page.dart';
 part 'pages/admin/admin_dashboard_page.dart';
 part 'pages/admin/moderation_reports_page.dart';
 part 'pages/admin/admin_users_page.dart';
+part 'pages/admin/admin_test_chats_page.dart';
 part 'pages/admin/admin_audit_page.dart';
 part 'pages/admin/admin_operations_page.dart';
 part 'shared/widgets/app_widgets.dart';

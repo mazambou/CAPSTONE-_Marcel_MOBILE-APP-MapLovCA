@@ -1,0 +1,547 @@
+# Google Play Billing : préparation locale et recette
+
+Le catalogue Android comprend 24 forfaits et 10 achats ponctuels. Mission 2 ajoute
+les allocations Platinum, les remboursements manqués et la maintenance serveur,
+tous préparés localement, avec les tâches désactivées par défaut. Aucune
+commercialisation ni opération de production n'est autorisée par ce document.
+Voir le [rapport de validation](../MAPLOV_GOOGLE_PLAY_BILLING_IMPLEMENTATION_REPORT.md).
+Stripe conserve son catalogue et ses interrupteurs existants.
+
+## État après déploiement autorisé
+
+Les migrations 003 à 007 et les sept fonctions Billing listées dans ce guide
+ont été appliquées à `heqkgexzlhdnmrkuikle` le 27 novembre 2026, après contrôle
+des données et sauvegarde du schéma et des fonctions remplacées. 001 et 002
+étaient déjà appliquées. 007 corrige les demandes Jardin Secret avant autorisation
+sans donner accès aux photos. Les commandes de préparation ci-dessous servent
+désormais de procédure de référence, pas de liste de travaux encore en attente.
+
+Les trois interrupteurs `GOOGLE_PLAY_ALLOW_TEST_PURCHASES`,
+`GOOGLE_PLAY_COMMERCIAL_PURCHASES_ENABLED` et `BILLING_MAINTENANCE_ENABLED`
+sont absents et restent désactivés par défaut. Aucun secret modifié, Cron installé,
+achat effectué, commit/push ou publication Play. Les contrôles SQL distants
+confirment les permissions protégées et le seuil VIP inchangé à 1 000.
+
+Prochaines étapes : publication du client par le commit Cloudflare de
+l'utilisateur, diagnostic Google depuis Paiements avec une session administrateur,
+puis configuration et recette sandbox après autorisation explicite. Le déploiement
+des fonctions ne valide pas encore OAuth ni les permissions du catalogue Google.
+La vérification JWT de passerelle de `verify-store-purchase` est restée activée ;
+ne pas la désactiver pour rejouer un exemple historique de commande.
+
+## Derniers ajustements — projet existant et contrôles avant déploiement
+
+La recette cible uniquement `heqkgexzlhdnmrkuikle`. Aucun deuxième projet cloud
+n'est nécessaire. Les copies PostgreSQL Docker utilisées pour la validation sont
+locales et ne sont pas des environnements cloud supplémentaires.
+
+### Comptes sandbox autorisés
+
+`GOOGLE_PLAY_ALLOW_TEST_PURCHASES` reste faux par défaut. Après autorisation de
+recette, le serveur exige également un UUID égal à `MAPLOV_TEST_OWNER_USER_ID`
+ou un email présent dans `MAPLOV_TEST_ALLOWED_EMAILS` (liste séparée par virgules,
+comparaison normalisée), un email Auth confirmé, un profil actif et un compte
+ni supprimé ni banni. Même le propriétaire UUID doit avoir un email confirmé.
+Les règles existantes des comptes de test téléphoniques ne sont pas modifiées.
+
+Les contrôles s'appliquent au propriétaire serveur du reçu, y compris en
+restauration, RTDN, remboursement et réconciliation. Une attestation SQL privée
+liée à l'email canonique expire après deux minutes ; le worker la rafraîchit avant
+les nouvelles allocations mensuelles. Retirer un compte de la liste empêche les
+nouvelles attributions après vérification serveur ; cela ne supprime pas ses
+droits acquis. Le parcours de réduction traite encore les remboursements et
+révocations des reçus déjà liés, même avec le drapeau sandbox désactivé, sans
+nouveaux crédits, prolongation ou réactivation. Les transactions indépendantes
+restent protégées. Une attestation ne doit jamais être saisie par Flutter.
+
+`GOOGLE_PLAY_COMMERCIAL_PURCHASES_ENABLED` reste absent ou faux. Les nouveaux
+achats commerciaux sont alors refusés côté serveur ; les anciens achats déjà
+liés restent réconciliables. Aucun changement de configuration Flutter ne
+contourne ces deux contrôles. Ne modifier aucun de ces secrets pendant la
+préparation locale. La maintenance et le Cron restent également désactivés.
+
+### Diagnostic administrateur en lecture seule
+
+L'endpoint `google-play-diagnostics` et le bouton **Diagnostic Google Play** dans
+Paiements vérifient une session Supabase, le rôle complet `admin`, le profil actif
+et l'email confirmé avant tout appel Google. Aucun secret supplémentaire n'est
+nécessaire. Après autorisation, cette fonction peut être déployée seule avant
+les migrations : elle ne dépend pas des nouveaux RPC.
+
+```sh
+# Étape ultérieure, après autorisation explicite :
+supabase functions deploy google-play-diagnostics --no-verify-jwt
+```
+
+Ouvrir ensuite Paiements avec le compte administrateur autorisé. Le diagnostic
+vérifie l'identité du compte `maplov-billing@maplov.iam.gserviceaccount.com`,
+le package, la structure de la clé, un OAuth neuf et treize GET du catalogue.
+Il attend trois abonnements, leurs huit plans chacun et dix extras avec leur
+option officielle. Les statuts HTTP distinguent notamment 401, 403 et 404.
+`catalogReadable` confirme les lectures ; `catalogComplete` confirme les éléments
+attendus ; les indicateurs par produit exposent aussi la compatibilité et le
+nombre d'options. Aucun jeton, clé privée ou corps d'erreur Google n'est retourné.
+
+L'échange OAuth utilise un POST d'authentification, sans mutation du catalogue.
+Les seules opérations Publisher du diagnostic sont des GET. Les lectures
+réussies prouvent les permissions de catalogue, pas toutes les permissions de
+vérification/remboursement d'un achat : ces dernières restent à confirmer lors
+de la recette de reçus sandbox autorisés. Voir la
+[référence officielle des options ponctuelles](https://developers.google.com/android-publisher/api-ref/rest/v3/monetization.onetimeproducts).
+Aucun appel OAuth ou Publisher réel n'a été exécuté pour ces ajustements locaux.
+
+### Précontrôle SQL et ordre de déploiement
+
+Exécuter pour revue le fichier `supabase/maintenance/billing_preflight_readonly.sql`
+avec le SQL Editor ou la commande CLI indiquée plus bas. Il ouvre une transaction
+READ ONLY et termine par ROLLBACK. Les sorties sont agrégées, sans jetons ni emails.
+Il a été validé sur la base locale avant migrations, pas sur les données distantes.
+
+Examiner les signatures manquantes et les contraintes non validées, prestataires
+inattendus, périodes invalides et références orphelines. Les ancrages de définition
+ne s'appliquent pas tous à chaque fonction : comparer chaque fonction à la
+migration qui l'adapte, sans exiger que toutes les colonnes booléennes soient vraies.
+Vérifier aussi les ACL/RLS et l'historique des anciens reçus Google sans environnement.
+Ces reçus non classifiés ne peuvent recevoir de nouvelles allocations mensuelles
+tant que le parcours Google vérifié n'a pas confirmé leur environnement ; leurs
+droits déjà acquis restent préservés. Prévoir leur restauration/réconciliation
+avant de démarrer le worker d'allocations.
+Un doute nécessite une analyse des données, pas une correction automatique.
+
+La comparaison des résolveurs montre les transitions de **droits de base**, sans
+modifier ou recalculer la promotion VIP. Le nouveau résolveur peut rétablir un
+droit valide non courant et écarter un abonnement futur. Revoir chaque transition
+agrégée avant application et examiner ses sources avec un administrateur si besoin.
+Le seuil des 1 000 premiers comptes valides et les trois mois VIP restent inchangés.
+
+001/002 sont déjà appliquées. Le dernier dry-run connu attendait 003/004/005 ;
+006 est la seule nouvelle migration de cette correction. Le prochain dry-run doit
+présenter ces quatre migrations dans cet ordre. Conserver une sauvegarde des
+définitions et des fonctions actuelles avant toute application autorisée.
+006 déplace le cœur d'attribution dans le schéma privé et change la signature du
+wrapper ; les anciens endpoints doivent donc être remplacés après le schéma et
+avant toute activation sandbox. Ils échoueront de manière fermée dans l'intervalle.
+Déployer toutes les fonctions listées ci-dessous, puis vérifier un compte autorisé
+et un compte exclu avant d'envisager l'activation manuelle des tests. La maintenance
+et la planification demandent une autorisation distincte ; elles ne font pas partie
+des commandes de déploiement de fonctions.
+
+### Validation locale et arrêt de la recette
+
+238 tests Flutter, 75 tests TypeScript, 219 assertions SQL et onze endpoints
+vérifiés par Deno. Analyse Flutter sans problème ; golden Profil conservé.
+Les tests concurrents de reçus, allocations et activations passent. Aucun AAB
+recompilé. Les comptes et reçus de ces tests sont fictifs, dans Docker uniquement.
+
+Pour interrompre une recette ultérieure, désactiver les nouveaux achats côté
+Flutter et le drapeau serveur sandbox ; conserver le verrou commercial désactivé.
+Garder le wrapper sécurisé 006 et les registres pour traiter les remboursements
+et révocations. Ne pas rétablir un ancien endpoint sans restriction, supprimer
+des crédits ou retirer les journaux pour effectuer un rollback.
+
+## Architecture et configuration
+
+Flutter sélectionne un produit, un base plan et son Offer Token depuis Play.
+`verify-store-purchase` authentifie le compte Supabase et interroge Google.
+`apply_google_play_purchase` attribue les droits et enregistre la finalisation
+dans une même transaction. Le serveur confirme/consomme seulement après ce commit.
+Flutter ne confirme ni ne consomme les achats Google lui-même.
+
+`google-play-rtdn` conserve les restrictions JWT de la version déployée récupérée
+en lecture seule. `store-subscription-events` reste compatible avec Apple et
+mutualise son éventuel traitement Google. Les deux routes utilisent le même
+registre privé et les mêmes contraintes d'unicité.
+
+Les valeurs suivantes sont des identifiants publics, pas des secrets :
+
+| Configuration | Valeur attendue |
+| --- | --- |
+| Projet Google / numéro | `maplov` / `942983186748` |
+| Package | `ca.maplov.app` |
+| Compte de facturation | `maplov-billing@maplov.iam.gserviceaccount.com` |
+| Identité Push | `maplov-rtdn-push@maplov.iam.gserviceaccount.com` |
+| Topic | `projects/maplov/topics/maplov-billing-rtdn` |
+| Subscription | `projects/maplov/subscriptions/maplov-billing-rtdn-push` |
+| Audience RTDN | `https://heqkgexzlhdnmrkuikle.supabase.co/functions/v1/google-play-rtdn` |
+
+Ne pas recréer ces ressources ni modifier leurs IAM. La route principale impose
+les valeurs connues. Les anciens secrets `GOOGLE_PUBSUB_AUDIENCE` et
+`GOOGLE_PUBSUB_SERVICE_ACCOUNT` concernent la compatibilité de la route historique.
+Ils ne permettent pas de substituer l'audience de la route RTDN validée.
+
+| Secret / configuration serveur | Utilisation |
+| --- | --- |
+| `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` | JSON de compte de service, signature OAuth RS256 côté serveur uniquement |
+| `GOOGLE_PLAY_PACKAGE_NAME` | `ca.maplov.app`, toute autre valeur est refusée par le helper historique |
+| `SUPABASE_URL` | Projet Supabase cible, injecté par l'environnement Edge |
+| `SUPABASE_ANON_KEY` | Clé publique injectée côté Edge pour valider la session utilisateur ; ne remplace jamais le Bearer utilisateur |
+| `SUPABASE_SERVICE_ROLE_KEY` | Client serveur et authentification du job de reprise ; jamais dans Flutter |
+| `GOOGLE_PLAY_ALLOW_TEST_PURCHASES` | `false` par défaut ; autorisation globale sandbox, insuffisante sans compte autorisé |
+| `GOOGLE_PLAY_COMMERCIAL_PURCHASES_ENABLED` | `false` par défaut ; contrôle serveur des nouveaux achats commerciaux |
+| `MAPLOV_TEST_OWNER_USER_ID`, `MAPLOV_TEST_ALLOWED_EMAILS` | UUID propriétaire ou emails explicitement autorisés ; email confirmé et compte actif obligatoires pour Billing |
+| `GOOGLE_PUBSUB_AUDIENCE`, `GOOGLE_PUBSUB_SERVICE_ACCOUNT` | Ancienne route Google uniquement |
+
+Les deux secrets Google Play sont configurés dans le projet existant selon la
+confirmation de l'administrateur. Leur validité OAuth et leurs permissions
+restent à vérifier avec le diagnostic serveur décrit ci-dessous. Ne jamais les
+placer dans Git, un fichier public, une ligne de commande conservée dans
+l'historique ou le chat. Ne pas créer de clé
+pour le compte Push : son JWT est fourni par Pub/Sub et vérifié avec les clés
+publiques Google.
+
+Une fédération d'identité avec échange STS/impersonation évite une clé longue
+durée et serait préférable si un émetteur compatible avec l'hébergement Edge est
+disponible. Cet adaptateur n'est pas implémenté : ne pas déclarer la fédération
+opérationnelle et ne pas activer de nouveaux droits IAM automatiquement.
+
+Les achats de test portent `environment=sandbox` dans le registre. Le serveur
+les refuse par défaut. La recette utilisera le projet existant
+`heqkgexzlhdnmrkuikle`, conformément à la décision de l'administrateur. La
+migration 006 et toutes les fonctions protégées doivent être installées avant
+toute activation sandbox. Seuls les comptes explicitement autorisés côté
+serveur peuvent acquérir des droits de test dans cette base.
+
+## Préparation d'un déploiement ultérieur
+
+Ces commandes sont fournies pour revue, elles n'ont pas été exécutées en
+production. Vérifier le projet lié et l'historique distant, puis obtenir
+l'autorisation de déployer. Le projet RTDN attendu est `heqkgexzlhdnmrkuikle`.
+Ne pas substituer une référence d'un autre environnement issue d'anciens fichiers.
+Le CLI lit aussi les références `env(...)` de `supabase/config.toml` : si
+`SEND_EMAIL_HOOK_URI` ou `SEND_EMAIL_HOOK_SECRET` manque localement, le chargement
+peut échouer avant toute connexion. Charger la configuration locale existante par
+le canal sécurisé habituel, sans afficher ses valeurs ni modifier les secrets
+distants. Ce contrôle de configuration locale ne valide pas OAuth Google.
+
+```sh
+supabase migration list --linked
+supabase db query --linked --file supabase/maintenance/billing_preflight_readonly.sql
+supabase db push --linked --dry-run
+```
+
+Les migrations `202611270001` / `202611270002` sont déjà appliquées selon
+l'historique vérifié précédemment. Les migrations en attente étaient 003, 004
+et 005 ; cette correction ajoute uniquement
+`202611270006_google_play_test_access.sql`. Le prochain dry-run doit donc
+présenter 003, 004, 005 et 006. Vérifier leur présence et
+l'ordre dans la sortie dry-run avant tout push ; ne pas marquer une migration
+appliquée sans vérifier le schéma correspondant. Sauvegarder les définitions,
+permissions et politiques touchées, ainsi que les fonctions Edge déployées.
+
+Après revue du précontrôle, validation du diagnostic et autorisation explicite :
+
+```sh
+supabase db push --linked
+supabase functions deploy verify-store-purchase
+supabase functions deploy google-play-rtdn --no-verify-jwt
+supabase functions deploy store-subscription-events --no-verify-jwt
+supabase functions deploy google-play-reconcile --no-verify-jwt
+supabase functions deploy billing-maintenance --no-verify-jwt
+supabase functions deploy google-play-test-access --no-verify-jwt
+supabase functions deploy google-play-diagnostics --no-verify-jwt
+```
+
+`--no-verify-jwt` désactive la vérification de passerelle Supabase, pas celle du
+code : vérification utilisateur Supabase pour les achats, OIDC Google pour RTDN,
+Apple JWS pour Apple, Bearer serveur exact pour le job. Ne pas désactiver ces
+contrôles applicatifs. Déployer les fonctions historiques inchangées Stripe
+n'est pas requis par cette livraison.
+
+Configurer ensuite, manuellement, un appel serveur périodique POST à
+`/functions/v1/google-play-reconcile`, avec le secret serveur dans un en-tête
+protégé. Ne pas mettre ce secret dans une URL ou les logs. Fréquence conseillée
+de recette : une minute ; dimensionner selon la charge réelle avant production.
+Le moteur existant traite au plus 25 notifications et 25 achats par appel ; il reprend les
+échecs de finalisation avec backoff et relit aussi les achats enregistrés depuis
+plus de six heures. Superviser les compteurs et le retard de la file. Aucune
+planification automatique n'a été créée. Pour la nouvelle installation, utiliser
+le job unifié décrit dans la section Mission 2 afin d'éviter deux ordonnanceurs
+rejouant inutilement la même file.
+
+L'application reste verrouillée par défaut. Un build de recette autorisé pourra
+utiliser :
+
+```sh
+flutter run --dart-define-from-file=config/google_play_test.dart-define.json
+```
+
+Ce drapeau n'active pas de produits dans Play Console et ne remplace pas la
+configuration serveur. Le build local de validation utilise la valeur par défaut
+`false`. Ne pas exécuter simultanément `flutter test` et un build Android : les
+deux régénèrent les registrants de plugins Flutter.
+
+Signature locale : la copie
+`build/app/outputs/bundle/release/maplov-google-billing-local-signed-20261127.aab`
+a été signée et vérifiée avec la clé d'upload existante après demande explicite.
+Les nouveaux achats restent désactivés dans cet artefact et il n'a pas été publié.
+Pour les prochains builds, suivre la [checklist de signature Android](play_store/release_checklist.md#release-command)
+et définir `MAPLOV_REQUIRE_RELEASE_SIGNING=true` avec le mot de passe provenant
+du Trousseau ; ne pas l'enregistrer dans les propriétés du projet ou Git.
+
+## Recette Google Play Console
+
+Utiliser une piste interne et des testeurs de licence, sans paiement réel.
+Installer depuis Play avec le package et la signature attendus. Les 24 base plans
+et les dix options doivent être accessibles aux testeurs dans leur pays. Ne pas
+activer la commercialisation publique pour effectuer cette recette.
+Pour les extras, vérifier aussi l'option unique compatible avec l'API native du
+plugin installé : son `offerToken` concerne les abonnements. Une configuration
+ponctuelle exigeant un Offer Token spécifique ou plusieurs options demande une
+évolution de l'adaptateur ; ne pas supposer qu'elle est achetable avant la recette.
+
+1. Vérifier prix, devise, période, renouvellement/prépayé et Offer Token du plan
+   choisi ; tester au moins deux pays/devises. Aucun prix Android ne vient de CAD/XAF
+   dans le catalogue préparatoire.
+2. Acheter Plus mensuel, VIP trimestriel, Platinum annuel et chaque prépayé ;
+   comparer expiration et base plan au snapshot Google vérifié côté serveur.
+3. Tester paiement lent, refus, annulation, grâce, suspension, pause, reprise,
+   résiliation jusqu'à expiration, renouvellement et recharge prépayée.
+4. Acheter chacun des dix extras, plusieurs fois, puis restaurer/redémarrer.
+   Une transaction crédite une fois ; une nouvelle transaction crédite à nouveau.
+5. Couper le réseau après attribution, avant confirmation/consommation ; vérifier
+   que le job reprend et que les droits ne sont pas doublés. Surveiller les délais
+   de confirmation Google, particulièrement les prépayés courts.
+6. Tester changement Plus→VIP→Platinum et retour, solde de période Google,
+   remplacement lié, puis arrivée tardive de l'ancien jeton. Un abonnement payé
+   actif sur un autre prestataire bloque le lancement d'un second abonnement Android.
+7. Rejouer RTDN sur les deux routes ; invalider JWT, audience, email, package et
+   subscription. Tester vrais RTDN achat/annulation/voided, refus API et reprise.
+8. Tester remboursement total/partiel, Super Likes partiellement dépensés et
+   Boosts/Pass cumulés avec achats Stripe indépendants.
+9. Vérifier comptes distincts, restauration après réinstallation et reçus legacy.
+   Un reçu historique sans association vérifiable demande une revue serveur ; ne
+   pas le réattribuer sur simple possession du jeton.
+10. Vérifier les privilèges, badges, filtres, confidentialité et ordre Discovery,
+    puis les régressions Apple/Stripe et les promotions existantes.
+
+Ne pas copier de jetons d'achat dans les comptes rendus. Les tables privées
+contiennent les reçus nécessaires à la reprise et sont réservées au serveur.
+Leurs sauvegardes doivent bénéficier de la même protection que les secrets.
+
+## Reprise et rollback sans perte de droits
+
+1. Désactiver les nouveaux achats dans le prochain client (`GOOGLE_PLAY_PURCHASES_ENABLED=false`)
+   et stopper une éventuelle publication. Préserver restauration et traitement
+   des achats déjà engagés. Le drapeau client ne bloque pas les anciens clients.
+2. Conserver les registres, identités, allocations et notifications privées ainsi
+   que les droits déjà attribués. Ne supprimer ni table, ni achat, ni ligne de
+   migration appliquée, ni valeur d'enum `platinum`.
+3. En cas de défaut d'interface, revenir à un client compatible conservant les
+   règles de vérification durable. En cas de défaut serveur, corriger par migration
+   additive et conserver l'ordre commit→confirmation/consommation.
+4. Le retour à l'ancien backend qui confirmait avant d'attribuer les droits est
+   dangereux. Ne pas le réinstaller pour traiter des achats en attente. Garder un
+   worker compatible avec le nouveau registre jusqu'au drainage de la file.
+5. Pour annuler seulement le classement Discovery, utiliser une migration revue
+   restaurant la définition sauvegardée du moteur et invalider les anciens
+   curseurs. Conserver le résolveur des sources indépendantes et Platinum :
+   l'ancien résolveur basé uniquement sur `is_current` masquerait les nouveaux droits.
+6. Les secrets, topics, abonnements Pub/Sub et données utilisateurs ne sont pas
+   modifiés par cette procédure. Toute opération de production exige une nouvelle
+   autorisation et un contrôle des droits encore actifs.
+
+## Références techniques
+
+- [Cycle des achats ponctuels et ordre de finalisation](https://developer.android.com/google/play/billing/lifecycle/one-time)
+- [API achats ponctuels v2](https://developers.google.com/android-publisher/api-ref/rest/v3/purchases.productsv2)
+- [API abonnements v2](https://developers.google.com/android-publisher/api-ref/rest/v3/purchases.subscriptionsv2)
+- [Codes RTDN officiels](https://developer.android.com/google/play/billing/rtdn-reference)
+- [Abonnements et changements de forfait](https://developer.android.com/google/play/billing/subscriptions)
+- [Package Android installé](https://pub.dev/packages/in_app_purchase_android/versions/0.5.5)
+- [Voided Purchases : filtres, pagination et quantités partielles](https://developers.google.com/android-publisher/api-ref/rest/v3/purchases.voidedpurchases/list)
+- [Options ponctuelles et compatibilité legacy](https://developer.android.com/google/play/billing/one-time-product-multi-purchase-options-offers)
+- [Ordonnancement Edge Functions avec Vault](https://supabase.com/docs/guides/functions/schedule-functions)
+
+## Mission 2 — activation manuelle ultérieure
+
+La promotion validée reste **trois mois Premium VIP pour les 1 000 premiers
+comptes valides**. Aucun seuil ni code de promotion n'est modifié. La seule
+migration nouvelle de Mission 2 est `202611270005_billing_maintenance.sql`.
+Elle n'installe aucun Cron et n'active aucun achat.
+
+### Allocation mensuelle Platinum
+
+Le worker `allocate_platinum_monthly_benefits` attribue quatre crédits de Boost
+de 30 minutes et trente Super Likes par cycle mensuel. Il réutilise le solde de
+Super Likes et les entitlements de visibilité existants. Le membre active son
+Boost dans « Mon abonnement et mes achats » ; un UUID rend un retry d'activation
+idempotent. Un Boost acheté et un Boost inclus utilisent le même verrou de cumul.
+
+Les cycles sont ancrés en mois calendaires UTC, indépendamment du paiement
+mensuel/trimestriel/semestriel/annuel ou prépayé. Les abonnements déjà présents
+commencent au plus tôt à la date d'effet de la fonctionnalité. Une nouvelle
+charge, une extension ou deux droits Platinum simultanés ne doublent pas le lot.
+Une résiliation sans expiration conserve les attributions prévues jusqu'à
+l'échéance effective. Aucun nouveau lot n'est attribué après cette échéance.
+
+La politique se règle dans **Administration → Paiements → Supervision Billing** :
+
+| Politique | Unités inutilisées |
+| --- | --- |
+| `expire`, défaut | Expiration à la fin du cycle ou du droit Platinum ; seuls les crédits inclus restants sont retirés |
+| `carry` | Conservation et cumul des unités acquises, y compris après la fin du droit, sans nouveaux lots après expiration |
+
+Un changement s'applique uniquement aux prochaines allocations. Les lots déjà
+attribués conservent leur politique. Les achats indépendants et les Boosts déjà
+activés sont préservés. Les unités incluses sont dépensées avant les crédits
+Google payants pour permettre des remboursements ciblés.
+
+### Remboursements et supervision
+
+Le scanner demande les achats ponctuels **et** abonnements, avec quantités
+partiellement remboursées, dans la fenêtre maximale de 30 jours de Google. Les
+fenêtres se chevauchent de 24 heures ; la page, ses événements et le curseur
+sont enregistrés atomiquement. Un bail empêche deux scanners simultanés.
+Un curseur rejeté par Google redémarre la fenêtre et la déduplication protège
+les événements déjà enregistrés. La quantité actuelle vérifiée via `productsv2`
+fait autorité : les quantités de pages qui se chevauchent ne sont pas additionnées.
+Un ancien remboursement d'abonnement ne supprime pas une période courante valide.
+
+Le scanner est borné à deux pages de 25 événements par invocation. Le traitement
+relit au plus 25 événements enregistrés, avec backoff et revue après échecs répétés.
+Les tâches utilisent un budget souple de 35 secondes par composant ; une requête
+déjà commencée peut dépasser ce budget, mais les travaux non commencés restent
+dans les files. Une interruption ne déplace jamais un curseur avant persistance.
+
+Un remboursement découvert sans achat local peut être identifié auprès de Google.
+L'association vérifiée à un utilisateur reste obligatoire. Les cas inconnus ou
+non vérifiables sont conservés pour revue serveur. Aucun utilisateur n'est choisi
+sur la simple possession d'un reçu. Les achats actifs jamais synchronisés et
+non remboursés restent couverts par la restauration native.
+
+L'écran **Paiements** existant montre les 100 dernières erreurs, notifications à
+traiter, remboursements et allocations, ainsi que les 50 dernières tâches.
+L'accès exige un administrateur complet actif ; un modérateur ou un membre ne
+peut pas lire ces données par le RPC. Les sorties ne contiennent ni reçus bruts,
+ni JWT, ni secrets, ni corps RTDN, ni jetons de pagination. Les erreurs de
+relecture des achats et les finalisations en échec sont visibles séparément.
+Vérifier régulièrement la date du dernier balayage : après plus de 30 jours
+d'arrêt, l'API Google ne permet plus un rattrapage complet de la période perdue.
+
+### Tâche serveur sécurisée, non activée
+
+`billing-maintenance` réutilise le moteur de `google-play-reconcile` directement,
+sans requête HTTP interne. Il lance les retries, le balayage et les allocations.
+Il exige un Bearer égal à la clé serveur Supabase et le drapeau serveur
+`BILLING_MAINTENANCE_ENABLED=true`. Sans ce drapeau, il répond 409 sans traitement.
+Une requête sans authentification correcte répond 401 avant tout accès aux données.
+
+Les corps acceptés sont `{"task":"all"}`, `{"task":"google"}`,
+`{"task":"refunds"}` et `{"task":"platinum"}`. Les réponses et l'historique
+contiennent des compteurs sans secrets. Un composant défaillant n'empêche pas
+les autres de s'exécuter ; l'exécution est marquée en échec et renvoie 503.
+
+Le modèle `supabase/maintenance/install_billing_jobs.sql` utilise Cron, pg_net et
+Vault. C'est un fichier **manuel hors migrations**. Sans
+`maplov.authorize_billing_schedule='yes'`, il échoue avant de créer une tâche.
+Ce refus a été testé localement. Il ne faut pas ajouter ce modèle aux migrations.
+
+Après autorisation explicite, dans le projet existant `heqkgexzlhdnmrkuikle` :
+
+1. Vérifier la disponibilité de Cron, pg_net et Vault, puis appliquer la migration
+   005 puis 006 après leurs prérequis, en suivant le dry-run des migrations.
+2. Déployer `billing-maintenance` et configurer ses secrets par canal sécurisé.
+   La configuration doit inclure les identifiants Google existants et, uniquement
+   pour la recette, `GOOGLE_PLAY_ALLOW_TEST_PURCHASES=true`.
+3. Activer `BILLING_MAINTENANCE_ENABLED=true` seulement après validation des
+   comptes autorisés et accord pour les tâches serveur. Rien n'est
+   activé automatiquement par le code ou par l'application Flutter.
+4. Configurer dans Vault `maplov_billing_maintenance_url` avec l'URL du projet
+   existant terminée par `/functions/v1/billing-maintenance`, et
+   `maplov_billing_service_role` avec son Bearer serveur. Ne jamais recopier ces
+   valeurs dans Flutter, le SQL du Cron, les logs, Git ou le chat.
+5. Après revue du modèle et confirmation du projet, définir explicitement le
+   paramètre de session d'autorisation et exécuter le modèle. Il programme un
+   seul job nommé `maplov-billing-maintenance`, toutes les cinq minutes.
+6. Vérifier les premières exécutions dans Paiements et adapter la fréquence au
+   volume réel. Ne pas installer simultanément un Cron de retries identique sur
+   l'ancienne route ; les deux partagent le même registre mais cela gaspillerait
+   le quota API.
+
+Commandes de préparation fournies, non exécutées à distance :
+
+```sh
+supabase db push --linked --dry-run
+# Après autorisation et contrôle du projet existant :
+supabase db push --linked
+supabase functions deploy billing-maintenance --no-verify-jwt
+```
+
+La migration doit précéder la fonction : le suivi des erreurs et les nouveaux
+workers appellent les nouveaux RPC. Aucun secret, scheduler ou déploiement de
+production n'a été modifié pendant Mission 2.
+
+### Configuration Flutter de recette
+
+Le fichier versionnable `config/google_play_test.dart-define.example.json`
+active `BILLING_TEST_MODE` et les achats uniquement dans cette configuration.
+Il contient la référence et l'URL publiques du projet existant, avec un placeholder
+pour la clé publique. En faire une copie locale ignorée, par exemple
+`config/google_play_test.dart-define.json`, puis renseigner la **clé publique**
+de ce même projet Supabase. Ne jamais fournir une clé
+serveur ou une clé Google à Flutter.
+
+Au démarrage, le mode test accepte désormais le projet existant ; il refuse
+toujours une référence incohérente et une clé publique non explicitement fournie.
+Avant tout nouvel achat Google, Flutter consulte `google-play-test-access` avec
+la session courante. Cette vérification améliore le parcours ; la restriction
+effective reste imposée à l'attribution côté serveur, même avec un client modifié.
+Pour une
+stack locale distincte, utiliser `BILLING_TEST_PROJECT_REF=local` et
+`http://10.0.2.2:54321` sur émulateur Android, avec sa clé publique locale.
+Ne pas pointer cette configuration vers une stack locale contenant des données
+réelles : la copie SQL de validation n'est pas automatiquement reliée à une API.
+
+Commande de recette ultérieure, non exécutée pendant cette mission :
+
+```sh
+flutter run --dart-define-from-file=config/google_play_test.dart-define.json
+```
+
+Une installation provenant de Play sur piste interne reste nécessaire pour la
+recette réelle des paiements. La commande ci-dessus prépare le démarrage et
+la configuration, sans remplacer la licence testeur, la signature ni les droits du
+compte Google. La version commerciale garde les achats désactivés par défaut.
+Aucun nouvel AAB n'a été compilé ; l'AAB signé de Mission 1 ne contient donc pas
+les changements Mission 2.
+
+### Compatibilité des dix achats ponctuels
+
+Le plugin Android installé reste **0.5.5**, sans changement de dépendance. Son
+wrapper expose les prix ponctuels, mais ni `purchaseOptionId` ni Offer Token
+ponctuel. Le parcours installé convient aux produits à option d'achat unique
+compatible avec l'ancien flux. Le test ajouté vérifie ce cas et le rejet de
+plusieurs offres ambiguës. Les 24 plans d'abonnement gardent leur sélection par
+Offer Token déjà validée.
+
+Pour chacun des dix produits, vérifier manuellement dans Play Console que
+l'option officielle est l'unique option d'achat proposée et qu'elle est marquée
+compatible (`legacyCompatible`), sans offres alternatives renvoyées au plugin.
+Ne pas changer automatiquement une configuration
+commerciale. Le backend continue à vérifier l'identifiant d'option exact avant
+d'attribuer les droits. Sans accès API de facturation ni achat de test réel, la
+compatibilité effective de la configuration Console reste une étape manuelle.
+
+### Rollback Mission 2 sans perte de données
+
+Avant toute opération distante : autorisation, revue et sauvegarde habituelles.
+Pour arrêter la nouvelle automatisation, désactiver `BILLING_MAINTENANCE_ENABLED`
+et retirer le seul job Cron nommé `maplov-billing-maintenance` après autorisation.
+Ne pas supprimer les lots, allocations, curseurs, crédits ou événements déjà
+traités. Maintenir la reprise des achats en cours via le moteur existant.
+Les droits achetés restent dans leurs tables d'origine. Les sources mensuelles
+ont une provenance explicite : ne jamais soustraire arbitrairement un solde total
+ni supprimer un Boost payé pour annuler une attribution incluse.
+
+Ne pas retirer `platinum_allocation_id` ou rétablir `purchase_id NOT NULL` tant
+que des Boosts inclus existent. Une annulation de schéma exige une migration
+compensatoire revue ; aucun rollback destructif n'est fourni ou exécuté.
+
+### Résultats locaux Mission 2
+
+237 tests Flutter, dont le golden Profil contrôlé visuellement ; 62 tests
+TypeScript ; 186 assertions SQL ; neuf endpoints vérifiés par Deno ; analyse
+Flutter sans problème. Les tests concurrents portent sur 16 allocations
+simultanées et 12 activations identiques, puis sur la limite des crédits et le
+cumul avec un achat indépendant. Le refus d'installation automatique du Cron a
+été vérifié. Aucun appel Google réel, secret modifié ou paiement réel.

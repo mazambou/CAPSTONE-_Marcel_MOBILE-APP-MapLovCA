@@ -839,6 +839,13 @@ void main() {
     await tester.scrollUntilVisible(find.text('Public Photos'), 250);
     expect(find.text('Public Photos'), findsOneWidget);
     expect(find.text('Secret Garden'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('secret_garden_album')),
+        matching: find.text('6 photos'),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('opens the access request from the Secret Garden album', (
@@ -866,6 +873,19 @@ void main() {
 
     expect(find.byType(SecretGardenScreen), findsOneWidget);
     expect(find.text('Request access'), findsOneWidget);
+    expect(find.text('6 private photos'), findsOneWidget);
+    expect(
+      tester
+          .getTopLeft(find.byKey(const Key('request_album_access_demo-garden')))
+          .dy,
+      greaterThan(
+        tester
+            .getBottomLeft(
+              find.byKey(const Key('album_photo_count_demo-garden')),
+            )
+            .dy,
+      ),
+    );
     await tester.drag(find.byType(ListView).last, const Offset(0, -350));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Request access'));
@@ -878,6 +898,26 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Upgrade'), findsOneWidget);
+  });
+
+  testWidgets('Secret Garden owner can choose a shorter granted duration', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: AccessRequestsScreen()));
+    await tester.pumpAndSettle();
+    final duration = find.byType(DropdownButtonFormField<int?>).first;
+    await tester.tap(duration);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('5 minutes').last);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<DropdownButtonFormField<int?>>(duration).initialValue,
+      600,
+    );
+    final state = tester.state<FormFieldState<int?>>(duration);
+    expect(state.value, 300);
+    expect(find.text('Requested duration: 10 min'), findsWidgets);
+    expect(find.text('Allow'), findsWidgets);
   });
 
   testWidgets('creates a Secret Garden album without breaking dialog state', (
@@ -2168,7 +2208,7 @@ void main() {
   });
 
   testWidgets(
-    'premium comparison renders Free, Plus and the consolidated VIP',
+    'legacy iOS premium comparison renders Free, Plus and the consolidated VIP',
     (tester) async {
       tester.view.physicalSize = const Size(1024, 1536);
       tester.view.devicePixelRatio = 1;
@@ -2224,6 +2264,7 @@ void main() {
       expect(find.text('Subscribe'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
 
   testWidgets('a VIP account displays its public king badge', (tester) async {

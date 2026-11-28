@@ -22,7 +22,7 @@ class _SubscriptionManagementScreenState
     PurchaseService.instance.addListener(_purchaseUpdated);
   }
 
-  String? _lastVerifiedPurchase;
+  int _lastVerifiedRevision = 0;
 
   void _reload() {
     subscription = MapLovRepository.instance.subscriptionInfo();
@@ -33,10 +33,11 @@ class _SubscriptionManagementScreenState
 
   void _purchaseUpdated() {
     final verified = PurchaseService.instance.lastVerifiedProductId;
-    if (!mounted || verified == null || verified == _lastVerifiedPurchase) {
+    final revision = PurchaseService.instance.verificationRevision;
+    if (!mounted || verified == null || revision == _lastVerifiedRevision) {
       return;
     }
-    _lastVerifiedPurchase = verified;
+    _lastVerifiedRevision = revision;
     setState(_reload);
   }
 
@@ -151,6 +152,7 @@ class _SubscriptionManagementScreenState
   Widget build(BuildContext context) => _AppPage(
     title: 'Mon abonnement et mes achats',
     children: [
+      const _PlatinumBenefitsCard(),
       FutureBuilder<SubscriptionInfo>(
         future: subscription,
         builder: (context, snapshot) {
@@ -372,4 +374,67 @@ class _SubscriptionManagementScreenState
     final parsed = DateTime.tryParse(value?.toString() ?? '');
     return parsed == null ? '—' : DateFormat.yMMMd().add_Hm().format(parsed);
   }
+}
+
+class _PlatinumBenefitsCard extends StatefulWidget {
+  const _PlatinumBenefitsCard();
+  @override
+  State<_PlatinumBenefitsCard> createState() => _PlatinumBenefitsCardState();
+}
+
+class _PlatinumBenefitsCardState extends State<_PlatinumBenefitsCard> {
+  late Future<Map<String, dynamic>> benefits;
+  String? requestId;
+  bool activating = false;
+  @override
+  void initState() {
+    super.initState();
+    benefits = MapLovRepository.instance.platinumBenefits();
+  }
+
+  Future<void> _activate() async {
+    if (activating) return;
+    setState(() => activating = true);
+    requestId ??= const Uuid().v4();
+    try {
+      await MapLovRepository.instance.activatePlatinumBoost(requestId!);
+      requestId = null;
+      if (mounted) {
+        setState(() => benefits = MapLovRepository.instance.platinumBenefits());
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Activation indisponible. Vous pouvez réessayer.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => activating = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Map<String, dynamic>>(
+    future: benefits,
+    builder: (context, snapshot) {
+      if (!snapshot.hasData) return const SizedBox.shrink();
+      final boosts = (snapshot.data!['boosts'] as num?)?.toInt() ?? 0;
+      final likes = (snapshot.data!['super_likes'] as num?)?.toInt() ?? 0;
+      if (boosts == 0 && likes == 0) return const SizedBox.shrink();
+      return Card(
+        child: ListTile(
+          title: const Text('Mes avantages Platinum'),
+          subtitle: Text(
+            '$boosts Boosts de 30 minutes • $likes Super Likes inclus disponibles',
+          ),
+          trailing: FilledButton(
+            onPressed: activating || boosts == 0 ? null : _activate,
+            child: const Text('Activer un Boost'),
+          ),
+        ),
+      );
+    },
+  );
 }

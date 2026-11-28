@@ -23,6 +23,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   Future<void> _open(MapLovNotification item) async {
     await MapLovRepository.instance.markNotificationRead(item.id);
     if (!mounted) return;
+    if (item.isPlatinumIgnored) {
+      Navigator.pushNamed(context, AppRoutes.discover);
+      return;
+    }
     final route = switch (item.entityType) {
       'conversation' => AppRoutes.messages,
       'post' => AppRoutes.posts,
@@ -79,6 +83,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             if (category == 'friend') return item.kind.startsWith('friend');
             if (category == 'garden') return item.kind.startsWith('garden');
             if (category == 'post') return item.kind.startsWith('post');
+            if (category == 'message' && item.isPlatinumIgnored) return true;
             return item.kind == category;
           }).toList();
           if (items.isEmpty) return const Text('No notifications yet.');
@@ -97,10 +102,27 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                         item.title,
                         style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
-                      subtitle: Text(
-                        '${context.tr(item.body)}\n'
-                        '${context.tr(_relativeTime(item.createdAt))}',
-                      ),
+                      subtitle: item.isPlatinumIgnored
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('MapLov — Platinum notification'),
+                                Text(
+                                  '${item.data['recipient_name'] ?? context.tr('The recipient')} ${context.tr('chose not to pursue your first message.')}',
+                                ),
+                                const Text(
+                                  'Discover other profiles compatible with your preferences.',
+                                ),
+                                Text(_relativeTime(item.createdAt)),
+                                TextButton(
+                                  onPressed: () => _open(item),
+                                  child: const Text('Discover other profiles'),
+                                ),
+                              ],
+                            )
+                          : Text(
+                              '${context.tr(item.body)}\n${context.tr(_relativeTime(item.createdAt))}',
+                            ),
                       trailing: PopupMenuButton<String>(
                         itemBuilder: (_) => [
                           PopupMenuItem(

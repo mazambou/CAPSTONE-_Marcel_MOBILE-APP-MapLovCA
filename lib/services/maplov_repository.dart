@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import '../config/supabase_config.dart';
 import '../data/mock_data.dart';
 import '../models/user_profile.dart';
+import '../models/platinum_contact.dart';
 import 'auth_service.dart';
 
 class FaceVerificationException implements Exception {
@@ -451,17 +452,25 @@ class SubscriptionInfo {
   final int promotionMemberCount;
   final int promotionThreshold;
 
-  bool get isPremium => tier == 'plus' || tier == 'elite' || tier == 'vip';
-  bool get isVip => tier == 'elite' || tier == 'vip';
+  bool get isPlatinum => tier == 'platinum';
+  bool get isPremium => tier == 'plus' || isVip;
+  bool get isVip => tier == 'elite' || tier == 'vip' || isPlatinum;
   bool get isElite => isVip;
   bool get hasPaidSubscription =>
-      baseTier == 'plus' || baseTier == 'elite' || baseTier == 'vip';
-  String get baseDisplayName => baseTier == 'elite' || baseTier == 'vip'
+      baseTier == 'plus' ||
+      baseTier == 'elite' ||
+      baseTier == 'vip' ||
+      baseTier == 'platinum';
+  String get baseDisplayName => baseTier == 'platinum'
+      ? 'Platinum'
+      : baseTier == 'elite' || baseTier == 'vip'
       ? 'VIP'
       : baseTier == 'plus'
       ? 'Plus'
       : 'Standard';
-  String get displayName => isVip
+  String get displayName => isPlatinum
+      ? 'Platinum'
+      : isVip
       ? 'VIP'
       : tier == 'plus'
       ? 'Plus'
@@ -639,6 +648,7 @@ class MapLovNotification {
     this.entityType,
     this.entityId,
     this.archived = false,
+    this.data = const {},
   });
   final String id;
   final String title;
@@ -649,6 +659,8 @@ class MapLovNotification {
   final String? entityType;
   final String? entityId;
   final bool archived;
+  final Map<String, dynamic> data;
+  bool get isPlatinumIgnored => data['event'] == 'platinum_contact_ignored';
 }
 
 /// Single data gateway for the app. It uses PostgreSQL through Supabase when a
@@ -2377,6 +2389,58 @@ class MapLovRepository {
         as String;
   }
 
+  Future<PlatinumContact?> platinumContact(String conversationId) async {
+    if (!isLive) return null;
+    return _contactRpc('my_platinum_contact', {
+      'target_conversation': conversationId,
+    });
+  }
+
+  Future<PlatinumContact?> claimPlatinumPopup() async {
+    if (!isLive) return null;
+    return _contactRpc('claim_my_platinum_contact_popup', const {});
+  }
+
+  Future<PlatinumContact?> _contactRpc(
+    String function,
+    Map<String, dynamic> params,
+  ) async {
+    try {
+      final rows = await _client!.rpc(function, params: params) as List;
+      return rows.isEmpty
+          ? null
+          : PlatinumContact.fromJson(
+              Map<String, dynamic>.from(rows.first as Map),
+            );
+    } on PostgrestException catch (error) {
+      // Compatibility during additive migration rollout only.
+      if (error.code == 'PGRST202' || error.code == '42883') return null;
+      rethrow;
+    }
+  }
+
+  Future<void> readPlatinumContact(PlatinumContact contact) async {
+    if (!isLive || contact.isSender || contact.messageId == null) return;
+    await _client!.rpc(
+      'read_my_platinum_contact',
+      params: {
+        'target_contact': contact.id,
+        'displayed_message': contact.messageId,
+      },
+    );
+  }
+
+  Future<void> ignorePlatinumContact(String contactId) async {
+    if (!isLive) return;
+    await _client!.rpc(
+      'ignore_my_platinum_contact',
+      params: {'target_contact': contactId},
+    );
+  }
+
+  Future<UserProfile?> conversationPartner(String userId) =>
+      _conversationPartner(userId);
+
   Future<List<ConversationItem>> conversations() async {
     if (!isLive) {
       return mockProfiles
@@ -4088,6 +4152,45 @@ class MapLovRepository {
     );
   }
 
+  Future<Map<String, dynamic>> adminBillingMaintenance() async {
+    if (!isLive) return const {};
+    final result = await _client!.rpc('admin_billing_maintenance');
+    return Map<String, dynamic>.from(result as Map);
+  }
+
+  Future<Map<String, dynamic>> adminGooglePlayDiagnostic() async {
+    if (!isLive) return const {};
+    final result = await _client!.functions.invoke('google-play-diagnostics');
+    if (result.status != 200 || result.data is! Map) {
+      throw StateError('Google Play diagnostic unavailable');
+    }
+    return Map<String, dynamic>.from(result.data as Map);
+  }
+
+  Future<void> setPlatinumBenefitPolicy(String policy) async {
+    if (!isLive) return;
+    await _client!.rpc(
+      'admin_set_platinum_benefit_policy',
+      params: {'policy_value': policy},
+    );
+  }
+
+  Future<Map<String, dynamic>> platinumBenefits() async {
+    if (!isLive) {
+      return const {'boosts': 0, 'super_likes': 0, 'boost_seconds': 1800};
+    }
+    final value = await _client!.rpc('my_platinum_benefits');
+    return Map<String, dynamic>.from(value as Map);
+  }
+
+  Future<void> activatePlatinumBoost(String requestId) async {
+    if (!isLive) return;
+    await _client!.rpc(
+      'activate_my_platinum_boost',
+      params: {'request_id_value': requestId},
+    );
+  }
+
   Future<List<Map<String, dynamic>>> adminBillingPromotions() async {
     if (!isLive) return const [];
     return List<Map<String, dynamic>>.from(
@@ -4297,6 +4400,9 @@ class MapLovRepository {
                   entityType: row['entity_type'] as String?,
                   entityId: row['entity_id'] as String?,
                   archived: row['archived_at'] != null,
+                  data: Map<String, dynamic>.from(
+                    row['data'] as Map? ?? const {},
+                  ),
                 ),
               )
               .where((item) => !item.archived)
@@ -4457,9 +4563,37 @@ class MapLovRepository {
         .order('created_at', ascending: false)
         .limit(200);
     final history = List<Map<String, dynamic>>.from(paymentRows);
-    final current = subscriptions
-        .where((item) => item['is_current'] == true)
-        .firstOrNull;
+    const tierRanks = {
+      'free': 0,
+      'plus': 1,
+      'elite': 2,
+      'vip': 2,
+      'platinum': 3,
+    };
+    final validSubscriptions =
+        subscriptions.where((item) {
+          final end = DateTime.tryParse(
+            item['current_period_end'] as String? ?? '',
+          );
+          final start = DateTime.tryParse(
+            item['current_period_start'] as String? ?? '',
+          );
+          return const {'active', 'cancelled'}.contains(item['status']) &&
+              (end == null || end.isAfter(DateTime.now())) &&
+              (start == null || !start.isAfter(DateTime.now())) &&
+              (item['is_current'] == true ||
+                  const {
+                    'google',
+                    'apple',
+                    'stripe',
+                    'paypal',
+                    'flutterwave',
+                  }.contains(item['provider']));
+        }).toList()..sort(
+          (a, b) =>
+              (tierRanks[b['tier']] ?? 0).compareTo(tierRanks[a['tier']] ?? 0),
+        );
+    var current = validSubscriptions.firstOrNull;
     var baseTier = current?['tier'] as String? ?? 'free';
     var effectiveTier = baseTier;
     var isPromotionalVip = false;
@@ -4481,6 +4615,9 @@ class MapLovRepository {
       // Backward-compatible fallback while the additive migration is being
       // deployed. Paid subscription data remains authoritative.
     }
+    current = validSubscriptions
+        .where((item) => item['tier'] == baseTier)
+        .firstOrNull;
     return SubscriptionInfo(
       tier: effectiveTier,
       baseTier: baseTier,
@@ -4780,6 +4917,7 @@ class MapLovRepository {
       isVerified: row['is_verified'] as bool? ?? false,
       isFaceVerified: faceVerifiedByProfileId[row['id'] as String] ?? false,
       isVip: row['is_vip'] as bool? ?? false,
+      isPlatinum: row['is_platinum'] as bool? ?? false,
       gender: row['gender'] as String? ?? '',
       languages: List<String>.from(row['spoken_languages'] ?? const []),
       relationshipGoal: row['relationship_goal'] as String? ?? '',
@@ -4812,6 +4950,7 @@ class MapLovRepository {
   Future<UserProfile> _profileFromRow(Map<String, dynamic> row) async {
     final id = row['id'] as String;
     var isVip = false;
+    var isPlatinum = row['is_platinum'] == true;
     try {
       isVip =
           await _client!.rpc('is_vip_profile', params: {'target_user': id})
@@ -4819,6 +4958,16 @@ class MapLovRepository {
           false;
     } on PostgrestException {
       // Remains compatible while the additive subscription migration deploys.
+    }
+    try {
+      final badge = await _client!.rpc(
+        'profile_membership_badge',
+        params: {'target_user': id},
+      );
+      isPlatinum = badge == 'platinum';
+      isVip = isPlatinum || badge == 'vip' || badge == 'elite';
+    } on PostgrestException {
+      // Existing backend remains compatible during staged migration rollout.
     }
     final photos = await _client!
         .from('profile_photos')
@@ -4909,6 +5058,7 @@ class MapLovRepository {
       isVerified: row['is_verified'] as bool? ?? false,
       isFaceVerified: row['face_verified_at'] != null,
       isVip: isVip,
+      isPlatinum: isPlatinum,
       gender: row['gender'] as String? ?? '',
       languages: List<String>.from(row['spoken_languages'] ?? const []),
       relationshipGoal: row['relationship_goal'] as String? ?? '',
@@ -5000,6 +5150,7 @@ class MapLovRepository {
     isVerified: value.isVerified,
     isFaceVerified: value.isFaceVerified,
     isVip: value.isVip,
+    isPlatinum: value.isPlatinum,
     gender: value.gender,
     languages: value.languages,
     relationshipGoal: value.relationshipGoal,

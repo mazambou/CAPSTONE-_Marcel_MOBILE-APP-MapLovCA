@@ -5,7 +5,7 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/material.dart' as material show Text, TextDirection;
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_selector/file_selector.dart' show XTypeGroup, openFile;
@@ -15,11 +15,13 @@ import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:uuid/uuid.dart';
 
 import 'data/mock_data.dart';
 import 'config/app_config.dart';
 import 'config/auth_link_config.dart';
 import 'models/user_profile.dart';
+import 'models/platinum_contact.dart';
 import 'routes/app_routes.dart';
 import 'services/auth_service.dart';
 import 'services/external_checkout_service.dart';
@@ -28,6 +30,8 @@ import 'services/locale_service.dart';
 import 'services/location_service.dart';
 import 'services/maplov_repository.dart';
 import 'services/purchase_service.dart';
+import 'services/native_billing_controller.dart';
+import 'config/commercial_catalog.dart';
 import 'services/reference_selfie_image.dart';
 import 'services/usage_analytics_service.dart';
 import 'shared/theme/app_colors.dart';
@@ -73,8 +77,10 @@ part 'pages/home/home_page.dart';
 part 'pages/matching/match_page.dart';
 part 'pages/matching/likes_page.dart';
 part 'pages/messaging/chat_page.dart';
+part 'pages/messaging/platinum_contact_widgets.dart';
 part 'pages/messaging/messages_page.dart';
 part 'pages/premium/premium_page.dart';
+part 'pages/premium/google_play_plans_page.dart';
 part 'pages/premium/subscription_management_page.dart';
 part 'pages/premium/purchase_status_page.dart';
 part 'pages/premium/external_checkout_return_page.dart';
@@ -265,8 +271,26 @@ class _MapLoveAppState extends State<MapLoveApp> with WidgetsBindingObserver {
   Timer? _presenceHeartbeat;
   bool _authNavigationInProgress = false;
   bool _emailReminderShownForSession = false;
+  StreamSubscription<List<MapLovNotification>>? _priorityNotifications;
+  bool _priorityPopupBusy = false;
+  bool _priorityRouteReady = false;
+  bool _priorityForeground = true;
 
   void _afterRouteChange(Route<dynamic>? route) {
+    if (route is PageRoute && route.settings.name != null) {
+      _priorityRouteReady = const {
+        AppRoutes.home,
+        AppRoutes.messages,
+        AppRoutes.chat,
+        AppRoutes.discover,
+        AppRoutes.profile,
+        AppRoutes.notifications,
+        AppRoutes.matches,
+      }.contains(route.settings.name);
+    }
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => unawaited(_showPriorityContact()),
+    );
     if (route == null ||
         route.settings.name == AppRoutes.splash ||
         _emailReminderShownForSession ||
@@ -293,6 +317,9 @@ class _MapLoveAppState extends State<MapLoveApp> with WidgetsBindingObserver {
         _startPresence();
       } else if (event == MapLovAuthEvent.signedOut) {
         _presenceHeartbeat?.cancel();
+        _priorityNotifications?.cancel();
+        _priorityNotifications = null;
+        _priorityRouteReady = false;
         UsageAnalyticsService.instance.stop();
         _emailReminderShownForSession = false;
       }
@@ -347,17 +374,27 @@ class _MapLoveAppState extends State<MapLoveApp> with WidgetsBindingObserver {
   }
 
   void _startPresence() {
+    unawaited(PurchaseService.instance.retryPending());
     _presenceHeartbeat?.cancel();
     UsageAnalyticsService.instance.start();
     unawaited(MapLovRepository.instance.setPresence(true));
+    _priorityNotifications ??= MapLovRepository.instance
+        .watchNotifications()
+        .listen(
+          (_) => unawaited(_showPriorityContact()),
+          onError: (Object _) {},
+        );
+    unawaited(_showPriorityContact());
     _presenceHeartbeat = Timer.periodic(const Duration(minutes: 1), (_) {
       UsageAnalyticsService.instance.heartbeat();
       unawaited(MapLovRepository.instance.setPresence(true));
+      unawaited(_showPriorityContact());
     });
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _priorityForeground = state == AppLifecycleState.resumed;
     if (!AuthService.instance.hasActiveSession) return;
     if (state == AppLifecycleState.resumed) {
       _startPresence();
@@ -377,7 +414,74 @@ class _MapLoveAppState extends State<MapLoveApp> with WidgetsBindingObserver {
     UsageAnalyticsService.instance.stop();
     unawaited(MapLovRepository.instance.setPresence(false));
     _authSubscription?.cancel();
+    _priorityNotifications?.cancel();
     super.dispose();
+  }
+
+  Future<void> _showPriorityContact() async {
+    if (!mounted ||
+        _priorityPopupBusy ||
+        !_priorityRouteReady ||
+        !_priorityForeground ||
+        !AuthService.instance.hasActiveSession) {
+      return;
+    }
+    final navigator = _navigatorObserver.navigator;
+    final popupContext = navigator?.overlay?.context;
+    if (navigator == null || popupContext == null) return;
+    final userId = MapLovRepository.instance.currentUserId;
+    _priorityPopupBusy = true;
+    try {
+      final contact = await MapLovRepository.instance.claimPlatinumPopup();
+      if (contact == null ||
+          !mounted ||
+          !popupContext.mounted ||
+          userId != MapLovRepository.instance.currentUserId) {
+        return;
+      }
+      final action = await showDialog<String>(
+        context: popupContext,
+        barrierDismissible: false,
+        builder: (_) => const PlatinumFirstContactDialog(),
+      );
+      if (!mounted || userId != MapLovRepository.instance.currentUserId) return;
+      if (action == 'ignore') {
+        await MapLovRepository.instance.ignorePlatinumContact(contact.id);
+      } else if (action == 'open') {
+        final profile = await MapLovRepository.instance.conversationPartner(
+          contact.senderId,
+        );
+        if (profile != null &&
+            mounted &&
+            navigator.mounted &&
+            userId == MapLovRepository.instance.currentUserId) {
+          await navigator.push(
+            MaterialPageRoute<void>(
+              builder: (_) => ChatScreen(
+                conversationId: contact.conversationId,
+                profile: profile,
+              ),
+            ),
+          );
+        }
+      }
+    } catch (_) {
+      if (mounted &&
+          popupContext.mounted &&
+          userId == MapLovRepository.instance.currentUserId) {
+        ScaffoldMessenger.maybeOf(popupContext)?.showSnackBar(
+          SnackBar(
+            content: Text(
+              popupContext.tr(
+                'Unable to update this contact. Please try again.',
+              ),
+            ),
+          ),
+        );
+      }
+    } finally {
+      _priorityPopupBusy = false;
+    }
   }
 
   @override

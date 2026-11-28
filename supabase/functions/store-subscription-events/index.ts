@@ -1,64 +1,15 @@
-import { createRemoteJWKSet, jwtVerify } from 'npm:jose@6.1.0';
+import { googlePushHandler, verifyGooglePush, googlePushConfiguration } from '../_shared/google_play_push.ts';
+import { googleBilling } from '../_shared/google_play_runtime.ts';
 import {
   adminClient,
   appleEventFromTransaction,
   applyVerifiedStoreEvent,
   decodeAppleNotification,
   StoreEventType,
-  verifyGoogleSubscription,
 } from '../_shared/store_billing.ts';
-
-const googleKeys = createRemoteJWKSet(
-  new URL('https://www.googleapis.com/oauth2/v3/certs'),
-);
 
 function json(body: Record<string, unknown>, status = 200): Response {
   return Response.json(body, { status });
-}
-
-function decodeBase64Json(value: string): Record<string, any> {
-  const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
-  const decoded = atob(normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '='));
-  return JSON.parse(decoded);
-}
-
-async function verifyGooglePush(request: Request): Promise<void> {
-  const authorization = request.headers.get('Authorization') ?? '';
-  if (!authorization.startsWith('Bearer ')) throw new Error('Google push token missing');
-  const audience = Deno.env.get('GOOGLE_PUBSUB_AUDIENCE');
-  const expectedEmail = Deno.env.get('GOOGLE_PUBSUB_SERVICE_ACCOUNT');
-  if (!audience || !expectedEmail) throw new Error('Google Pub/Sub verification is not configured');
-  const { payload } = await jwtVerify(authorization.substring(7), googleKeys, {
-    audience,
-    issuer: ['https://accounts.google.com', 'accounts.google.com'],
-  });
-  if (payload.email !== expectedEmail || payload.email_verified !== true) {
-    throw new Error('Unexpected Google Pub/Sub sender');
-  }
-}
-
-function googleEventType(notificationType: number): StoreEventType {
-  switch (notificationType) {
-    case 1:
-    case 7:
-      return 'recovery';
-    case 2:
-      return 'renewal';
-    case 3:
-      return 'cancellation';
-    case 4:
-      return 'purchase';
-    case 5:
-    case 6:
-    case 10:
-      return 'billing_issue';
-    case 12:
-      return 'refund';
-    case 13:
-      return 'expiration';
-    default:
-      return 'plan_change';
-  }
 }
 
 function appleEventType(type: string, subtype?: string): StoreEventType {
@@ -87,6 +38,7 @@ function appleEventType(type: string, subtype?: string): StoreEventType {
 Deno.serve(async (request) => {
   if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
   try {
+    const originalRequest = request.clone();
     const body = await request.json();
     const admin = adminClient();
 
@@ -122,29 +74,16 @@ Deno.serve(async (request) => {
     }
 
     if (body.message?.data) {
-      await verifyGooglePush(request);
-      const developerNotification = decodeBase64Json(String(body.message.data));
-      const subscription = developerNotification.subscriptionNotification;
-      if (!subscription?.purchaseToken) {
-        // Test notifications and unsupported one-time products are acknowledged.
-        return json({ received: true, ignored: true });
-      }
-      const eventType = googleEventType(Number(subscription.notificationType));
-      const event = await verifyGoogleSubscription(
-        String(subscription.purchaseToken),
-        subscription.subscriptionId ? String(subscription.subscriptionId) : undefined,
-        eventType,
-        `pubsub:${String(body.message.messageId)}`,
-      );
-      await applyVerifiedStoreEvent(admin, event);
-      return json({ received: true });
+      // Retain the old route without duplicating its business logic. An
+      // explicitly configured old audience remains valid on this route only.
+      return googlePushHandler(originalRequest, googleBilling, (req) => verifyGooglePush(req, undefined,
+        Deno.env.get('GOOGLE_PUBSUB_AUDIENCE') ?? googlePushConfiguration.audience,
+        Deno.env.get('GOOGLE_PUBSUB_SERVICE_ACCOUNT') ?? googlePushConfiguration.email));
     }
 
     return json({ error: 'Unsupported store notification' }, 400);
   } catch (error) {
-    console.error('Store notification failed', error);
-    const message = error instanceof Error ? error.message : 'Store notification failed';
     // A non-2xx response asks the store transport to retry transient failures.
-    return json({ error: message }, 500);
+    return json({ error: 'Store notification could not be reconciled' }, 503);
   }
 });

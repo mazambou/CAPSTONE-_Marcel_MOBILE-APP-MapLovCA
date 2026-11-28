@@ -39,7 +39,7 @@ class ChatScreen extends StatefulWidget {
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends State<ChatScreen> {
+class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final _text = TextEditingController();
   final _messageScrollController = ScrollController();
   final _messageFocusNode = FocusNode();
@@ -59,6 +59,13 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> Function()? _retrySend;
   String _blockState = 'none';
   MapLovMessage? _replyingTo;
+  PlatinumContact? _platinumContact;
+  Timer? _contactRefreshTimer;
+  bool _contactRefreshBusy = false;
+  bool _contactForeground = true;
+  bool _ignoringContact = false;
+  String? _contactReadMarked;
+  Set<String> _displayedMessageIds = {};
 
   bool get _busy => _sending || _pickingAttachment;
   bool get _canSendText => !_busy && _text.text.trim().isNotEmpty;
@@ -69,11 +76,20 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _messageStream = MapLovRepository.instance.watchMessages(conversationId);
     _text.addListener(_handleComposerChanged);
     unawaited(MapLovRepository.instance.markConversationRead(conversationId));
     unawaited(_loadReadReceiptEntitlement());
     unawaited(_refreshBlockState());
+    unawaited(_refreshPlatinumContact());
+    if (MapLovRepository.instance.isLive) {
+      _contactRefreshTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+        if (_contactForeground && ModalRoute.of(context)?.isCurrent == true) {
+          unawaited(_refreshPlatinumContact());
+        }
+      });
+    }
     _player.onPlayerComplete.listen((_) {
       if (mounted) setState(() => _playingMessageId = null);
     });
@@ -91,6 +107,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _contactRefreshTimer?.cancel();
     _text.removeListener(_handleComposerChanged);
     _text.dispose();
     _messageScrollController.dispose();
@@ -98,6 +116,90 @@ class _ChatScreenState extends State<ChatScreen> {
     _recorder.dispose();
     _player.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _contactForeground = state == AppLifecycleState.resumed;
+    if (_contactForeground) unawaited(_refreshPlatinumContact());
+  }
+
+  Future<void> _refreshPlatinumContact() async {
+    if (_contactRefreshBusy) return;
+    _contactRefreshBusy = true;
+    try {
+      final contact = await MapLovRepository.instance.platinumContact(
+        conversationId,
+      );
+      if (mounted) {
+        setState(() => _platinumContact = contact);
+        _schedulePlatinumRead();
+      }
+    } catch (_) {
+      // Existing conversations remain usable during an offline refresh.
+    } finally {
+      _contactRefreshBusy = false;
+    }
+  }
+
+  void _schedulePlatinumRead() {
+    final contact = _platinumContact;
+    if (contact == null ||
+        contact.isSender ||
+        contact.status != 'sent' ||
+        contact.messageId == null ||
+        !_displayedMessageIds.contains(contact.messageId) ||
+        _contactReadMarked == contact.id) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted ||
+          !_contactForeground ||
+          ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
+      _contactReadMarked = contact.id;
+      try {
+        await MapLovRepository.instance.readPlatinumContact(contact);
+        await _refreshPlatinumContact();
+      } catch (_) {
+        _contactReadMarked = null;
+      }
+    });
+  }
+
+  Future<void> _ignorePlatinumContact() async {
+    final contact = _platinumContact;
+    if (contact == null || !contact.canIgnore || _ignoringContact) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Ignore first contact?'),
+        content: const Text(
+          'The sender will be notified that you chose not to pursue this first message.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Ignore first contact'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _ignoringContact = true);
+    try {
+      await MapLovRepository.instance.ignorePlatinumContact(contact.id);
+      await _refreshPlatinumContact();
+    } catch (_) {
+      _showChatNotice('Unable to update this contact. Please try again.');
+    } finally {
+      if (mounted) setState(() => _ignoringContact = false);
+    }
   }
 
   void _handleComposerChanged() {
@@ -1099,6 +1201,11 @@ class _ChatScreenState extends State<ChatScreen> {
       top: false,
       child: Column(
         children: [
+          if (_platinumContact != null)
+            PlatinumContactBanner(
+              contact: _platinumContact!,
+              onIgnore: _ignoringContact ? null : _ignorePlatinumContact,
+            ),
           Expanded(
             child: StreamBuilder<List<MapLovMessage>>(
               stream: _messageStream,
@@ -1118,6 +1225,11 @@ class _ChatScreenState extends State<ChatScreen> {
                     final byDate = a.createdAt.compareTo(b.createdAt);
                     return byDate != 0 ? byDate : a.id.compareTo(b.id);
                   });
+                _displayedMessageIds = messages
+                    .where((message) => !message.deleted)
+                    .map((message) => message.id)
+                    .toSet();
+                _schedulePlatinumRead();
                 _scheduleScrollToBottom(
                   messages.isEmpty ? null : messages.last.id,
                 );

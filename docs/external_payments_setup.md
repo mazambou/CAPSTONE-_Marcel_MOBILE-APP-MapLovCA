@@ -1,5 +1,14 @@
 # Préparation des paiements Stripe, PayPal et Flutterwave
 
+> Android : consulter la [configuration Google Play Billing](google_play_billing_setup.md)
+> pour le raccordement local des 24 forfaits et des 10 produits ponctuels. Le
+> catalogue et les interrupteurs Stripe ci-dessous restent indépendants.
+
+> Le [catalogue commercial v2](commercial_catalog_v2.md) prépare les 24 forfaits
+> Plus/VIP/Platinum et les 10 produits de la grille Play de novembre 2026.
+> Il reste isolé du checkout : les procédures ci-dessous concernent encore
+> l'intégration historique à 14 offres, jusqu'au raccordement décrit dans ce document.
+
 ## État de l’intégration
 
 Le code est préparé, mais les paiements externes restent volontairement

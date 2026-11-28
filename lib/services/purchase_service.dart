@@ -1,101 +1,112 @@
-import 'dart:async';
-import 'dart:convert';
-
-import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
-import 'package:in_app_purchase/in_app_purchase.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../config/supabase_config.dart';
+import '../config/billing_test_config.dart';
+import 'native_billing_controller.dart';
 
 class PremiumProductIds {
   const PremiumProductIds._();
+  // Keep Apple/Stripe/legacy receipts compatible. Android uses the official
+  // product AND base-plan identifiers through NativeStoreOffer instead.
   static const plusMonthly = 'maplov_plus_monthly';
   static const eliteMonthly = 'maplov_elite_monthly';
   static const vipMonthly = 'maplov_vip_monthly';
-  // The former Elite store product now activates the public VIP plan.
-  // The legacy VIP identifier remains accepted by the verifier for restores.
+  static const plus = 'maplov_premium_plus';
+  static const vip = 'maplov_premium_vip';
+  static const platinum = 'maplov_platinum';
   static const all = {plusMonthly, eliteMonthly};
 }
 
-class PurchaseService extends ChangeNotifier {
-  PurchaseService._();
+class PurchaseService extends NativeBillingController {
+  PurchaseService._()
+    : super(
+        android: !kIsWeb && defaultTargetPlatform == TargetPlatform.android,
+        web: kIsWeb,
+        googlePurchasesEnabled: const bool.fromEnvironment(
+          'GOOGLE_PLAY_PURCHASES_ENABLED',
+          defaultValue: false,
+        ),
+        userId: () => SupabaseConfig.client?.auth.currentUser?.id,
+        googlePurchaseAccess: () async {
+          final client = SupabaseConfig.client;
+          if (client?.auth.currentUser == null) return false;
+          final response = await client!.functions.invoke(
+            'google-play-test-access',
+          );
+          if (response.status != 200 || response.data is! Map) return false;
+          return BillingTestConfig.enabled
+              ? response.data['allowed'] == true
+              : response.data['commercialEnabled'] == true;
+        },
+        verify: (receipt) async {
+          final client = SupabaseConfig.client;
+          if (client?.auth.currentUser == null) {
+            throw StateError('AUTHENTICATION_REQUIRED');
+          }
+          final response = await client!.functions.invoke(
+            'verify-store-purchase',
+            body: receipt,
+          );
+          if (response.status < 200 ||
+              response.status >= 300 ||
+              response.data is! Map) {
+            throw StateError('VERIFICATION_FAILED');
+          }
+          return Map<String, dynamic>.from(response.data as Map);
+        },
+        registerGoogleIdentity: () async {
+          final client = SupabaseConfig.client;
+          if (client?.auth.currentUser == null) {
+            throw StateError('AUTHENTICATION_REQUIRED');
+          }
+          return await client!.rpc('register_my_google_billing_identity')
+              as String;
+        },
+        googleBasePlan: (hash) async {
+          final client = SupabaseConfig.client;
+          if (client?.auth.currentUser == null) return null;
+          final rows = await client!
+              .from('subscriptions')
+              .select('receipt_metadata')
+              .eq('user_id', client.auth.currentUser!.id)
+              .eq('provider', 'google')
+              .eq('external_subscription_id', 'gplay:$hash')
+              .limit(1);
+          return rows.isEmpty
+              ? null
+              : (rows.first['receipt_metadata'] as Map?)?['base_plan_id']
+                    as String?;
+        },
+        canStartMembership: () async {
+          final client = SupabaseConfig.client;
+          if (client?.auth.currentUser == null) return false;
+          final rows = await client!
+              .from('subscriptions')
+              .select('provider,current_period_end,status')
+              .eq('user_id', client.auth.currentUser!.id)
+              .inFilter('provider', [
+                'apple',
+                'stripe',
+                'paypal',
+                'flutterwave',
+              ])
+              .inFilter('status', ['active', 'cancelled']);
+          return !rows.any((row) {
+            final end = DateTime.tryParse(
+              row['current_period_end'] as String? ?? '',
+            );
+            return end == null || end.isAfter(DateTime.now());
+          });
+        },
+      );
   static final instance = PurchaseService._();
 
-  StreamSubscription<List<PurchaseDetails>>? _subscription;
-  bool _initialized = false;
-  List<ProductDetails> products = const [];
-  bool storeAvailable = false;
-  bool loading = false;
-  String? error;
-  String? lastVerifiedProductId;
-
+  @override
   Future<void> initialize() async {
-    if (_initialized) return;
-    _initialized = true;
-
-    // Web subscriptions are handled by the external checkout providers.
-    // Initializing the native StoreKit/Play Billing plugin in a browser leaves
-    // Pigeon calls without a platform host and produces uncaught JS errors.
-    if (kIsWeb) {
-      storeAvailable = false;
-      loading = false;
-      error = null;
-      notifyListeners();
-      return;
-    }
-
-    _subscription = InAppPurchase.instance.purchaseStream.listen(
-      _handlePurchases,
-      onError: (Object value) {
-        error = value.toString();
-        notifyListeners();
-      },
-    );
-    loading = true;
-    notifyListeners();
-    storeAvailable = await InAppPurchase.instance.isAvailable();
-    if (storeAvailable) {
-      final response = await InAppPurchase.instance.queryProductDetails(
-        PremiumProductIds.all,
-      );
-      products = response.productDetails;
-      error = response.error?.message;
-      if (response.notFoundIDs.isNotEmpty) {
-        error ??=
-            'Store products are not configured: ${response.notFoundIDs.join(', ')}';
-      }
-    }
-    loading = false;
-    notifyListeners();
+    if (SupabaseConfig.forceUiOnlyForTesting) return;
+    await super.initialize();
   }
-
-  ProductDetails? product(String id) =>
-      products.where((item) => item.id == id).firstOrNull;
-
-  Future<bool> buy(String productId) async {
-    final selected = product(productId);
-    if (selected == null) {
-      error = 'This subscription is not available in the store yet.';
-      notifyListeners();
-      return false;
-    }
-    final userId = SupabaseConfig.client?.auth.currentUser?.id;
-    if (userId == null) {
-      error = 'Sign in before purchasing a subscription.';
-      notifyListeners();
-      return false;
-    }
-    final opaqueAccountId = sha256.convert(utf8.encode(userId)).toString();
-    return InAppPurchase.instance.buyNonConsumable(
-      purchaseParam: PurchaseParam(
-        productDetails: selected,
-        applicationUserName: opaqueAccountId,
-      ),
-    );
-  }
-
-  Future<void> restore() => InAppPurchase.instance.restorePurchases();
 
   Future<bool> openSubscriptionManagement() async {
     final uri = switch (defaultTargetPlatform) {
@@ -107,56 +118,7 @@ class PurchaseService extends ChangeNotifier {
       ),
       _ => null,
     };
-    if (uri == null) return false;
-    return launchUrl(uri, mode: LaunchMode.externalApplication);
-  }
-
-  Future<void> _handlePurchases(List<PurchaseDetails> updates) async {
-    for (final purchase in updates) {
-      if (purchase.status == PurchaseStatus.error) {
-        error = purchase.error?.message ?? 'Purchase failed.';
-      }
-      if (purchase.status == PurchaseStatus.purchased ||
-          purchase.status == PurchaseStatus.restored) {
-        try {
-          await _verifyOnServer(purchase);
-          lastVerifiedProductId = purchase.productID;
-          error = null;
-        } catch (exception) {
-          error = 'The store purchase could not be verified: $exception';
-        }
-      }
-      if (purchase.pendingCompletePurchase && error == null) {
-        await InAppPurchase.instance.completePurchase(purchase);
-      }
-    }
-    notifyListeners();
-  }
-
-  Future<void> _verifyOnServer(PurchaseDetails purchase) async {
-    final client = SupabaseConfig.client;
-    if (client?.auth.currentUser == null) {
-      throw StateError('Sign in and configure Supabase before purchasing.');
-    }
-    final response = await client!.functions.invoke(
-      'verify-store-purchase',
-      body: {
-        'productId': purchase.productID,
-        'purchaseId': purchase.purchaseID,
-        'source': purchase.verificationData.source,
-        'restored': purchase.status == PurchaseStatus.restored,
-        'serverVerificationData':
-            purchase.verificationData.serverVerificationData,
-      },
-    );
-    if (response.status < 200 || response.status >= 300) {
-      throw StateError('Verification service returned ${response.status}.');
-    }
-  }
-
-  @override
-  void dispose() {
-    _subscription?.cancel();
-    super.dispose();
+    return uri != null &&
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 }

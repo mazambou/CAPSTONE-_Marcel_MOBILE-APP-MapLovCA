@@ -70,9 +70,12 @@ class _AccessRequestsScreenState extends State<AccessRequestsScreen> {
                             ),
                           ),
                           DropdownButtonFormField<int?>(
+                            key: ValueKey('granted_duration_${item.id}'),
                             initialValue: item.requestedSeconds,
                             decoration: InputDecoration(
-                              labelText: context.tr('Access duration'),
+                              labelText: context.tr('Granted duration'),
+                              helperText:
+                                  '${context.tr('Requested duration')}: ${item.requestedSeconds == null ? context.tr('Permanent') : '${item.requestedSeconds! ~/ 60} min'}',
                             ),
                             items: const [
                               DropdownMenuItem(

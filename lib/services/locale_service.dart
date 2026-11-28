@@ -86,6 +86,90 @@ class MapLovLocalizations {
       _values[locale.languageCode]?[key] ?? _values['en']![key] ?? key;
 
   static const _french = <String, String>{
+    'Restore purchases before changing this plan.':
+        'Restaurez vos achats avant de changer ce forfait.',
+    'Google Play memberships and purchases':
+        'Abonnements et achats Google Play',
+    'Prices and available plans are provided by Google Play for your account.':
+        'Les prix et forfaits disponibles sont fournis par Google Play pour votre compte.',
+    'Google Play purchases are not enabled.':
+        'Les achats Google Play ne sont pas encore activés.',
+    'No store offers are available for this account yet.':
+        'Aucune offre de la boutique n’est encore disponible pour ce compte.',
+    'Premium Plus': 'Premium Plus',
+    'Premium VIP': 'Premium VIP',
+    'Boosts, Passes and Super Likes': 'Boosts, Pass et Super Likes',
+    'months': 'mois',
+    'Automatic renewal': 'Renouvellement automatique',
+    'Prepaid': 'Prépayé',
+    'One-time purchase': 'Achat ponctuel',
+    'Continue with Google Play': 'Continuer avec Google Play',
+    'Renews automatically until cancelled.':
+        'Renouvellement automatique jusqu’à résiliation.',
+    'Prepaid membership. No automatic renewal.':
+        'Abonnement prépayé. Aucun renouvellement automatique.',
+    'One-time purchase. No automatic renewal.':
+        'Achat ponctuel. Aucun renouvellement automatique.',
+    'For a plan change, Google Play shows the amount charged now and credits the remaining value of your previous plan. Prepaid top-ups extend your membership.':
+        'Lors d’un changement de forfait, Google Play affiche le montant prélevé et tient compte de la valeur restante de l’ancien forfait. Les recharges prépayées prolongent votre abonnement.',
+    'Payment pending in Google Play.': 'Paiement en attente dans Google Play.',
+    'Your benefits are saved. Store confirmation will be retried automatically.':
+        'Vos avantages sont enregistrés. La confirmation auprès de la boutique sera réessayée automatiquement.',
+    'Store verification will be retried.':
+        'La vérification de l’achat sera réessayée.',
+    'The store is temporarily unavailable.':
+        'La boutique est temporairement indisponible.',
+    'The store catalogue is temporarily unavailable.':
+        'Le catalogue de la boutique est temporairement indisponible.',
+    'The store could not be initialized. Please retry.':
+        'La boutique n’a pas pu être initialisée. Réessayez.',
+    'Select a specific store plan.':
+        'Sélectionnez un forfait précis de la boutique.',
+    'This store offer is unavailable.':
+        'Cette offre de la boutique est indisponible.',
+    'Manage your current subscription before starting another membership.':
+        'Gérez votre abonnement actuel avant de commencer un autre abonnement.',
+    'The purchase could not be started. Please retry.':
+        'L’achat n’a pas pu être lancé. Réessayez.',
+    'The store could not open this purchase.':
+        'La boutique n’a pas pu ouvrir cet achat.',
+    'Purchase cancelled.': 'Achat annulé.',
+    'The store could not complete this purchase.':
+        'La boutique n’a pas pu finaliser cet achat.',
+    'Sign in to verify your store purchase.':
+        'Connectez-vous pour vérifier votre achat.',
+    'This purchase does not currently grant benefits.':
+        'Cet achat n’accorde actuellement aucun avantage.',
+    'Purchases could not be restored. Please retry.':
+        'Les achats n’ont pas pu être restaurés. Réessayez.',
+    'Platinum first contact': 'Premier contact Platinum',
+    'Grant Platinum (30 days)': 'Accorder Platinum (30 jours)',
+    'MapLov — Platinum notification': 'MapLov — Notification Platinum',
+    'A Platinum member sent you a first message. Open the conversation directly, without an acceptance request. You are free not to reply.':
+        'Un membre Platinum vous a envoyé un premier message. Accédez directement à la conversation, sans demande d’acceptation. Vous êtes libre de ne pas répondre.',
+    'Open conversation': 'Ouvrir la conversation',
+    'Ignore first contact': 'Ignorer le premier contact',
+    'Ignore first contact?': 'Ignorer le premier contact ?',
+    'The sender will be notified that you chose not to pursue this first message.':
+        'L’expéditeur sera informé que vous avez choisi de ne pas donner suite à ce premier message.',
+    'Message sent': 'Message envoyé',
+    'Message read': 'Message lu',
+    'Reply received': 'Réponse reçue',
+    'Contact ignored': 'Contact ignoré',
+    'Contact now unavailable': 'Contact désormais indisponible',
+    'The recipient chose not to continue this exchange.':
+        'Le destinataire a choisi de ne pas poursuivre cet échange.',
+    'Your first contact was ignored.': 'Votre premier contact a été ignoré.',
+    'The recipient chose not to pursue your first message.':
+        'Le destinataire a choisi de ne pas donner suite à votre premier message.',
+    'The recipient': 'Le destinataire',
+    'chose not to pursue your first message.':
+        'a choisi de ne pas donner suite à votre premier message.',
+    'Discover other profiles compatible with your preferences.':
+        'Découvrez d’autres profils compatibles avec vos préférences.',
+    'Discover other profiles': 'Découvrir d’autres profils',
+    'Unable to update this contact. Please try again.':
+        'Impossible de mettre à jour ce contact. Réessayez.',
     'Blocked': 'Bloqué',
     'Block this user': 'Bloquer cet utilisateur',
     'Unblock this user': 'Débloquer cet utilisateur',
@@ -739,6 +823,10 @@ class MapLovLocalizations {
     'Publish': 'Publier',
     'Private albums': 'Albums privés',
     'Request access': 'Demander l’accès',
+    'Granted duration': 'Durée accordée',
+    'Requested duration': 'Durée demandée',
+    'Unable to load private albums. Retry':
+        'Impossible de charger les albums privés. Réessayer',
     'Pending': 'En attente',
     'Access request sent.': 'Demande d’accès envoyée.',
     'No private album is available.': 'Aucun album privé disponible.',

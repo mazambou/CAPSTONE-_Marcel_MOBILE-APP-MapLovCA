@@ -289,6 +289,10 @@ class _AdminSubscriptionsScreenState extends State<AdminSubscriptionsScreen> {
                   child: Text('Grant Plus (30 days)'),
                 ),
                 PopupMenuItem(value: 'vip', child: Text('Grant VIP (30 days)')),
+                PopupMenuItem(
+                  value: 'platinum',
+                  child: Text('Grant Platinum (30 days)'),
+                ),
                 PopupMenuItem(value: 'free', child: Text('End manual access')),
               ],
             ),
@@ -307,6 +311,7 @@ class AdminPaymentsScreen extends StatelessWidget {
     title: 'Payments',
     children: [
       const Text('Server-validated Apple and Google transaction history.'),
+      const _BillingMaintenancePanel(),
       _AdminFutureList(
         future: MapLovRepository.instance.adminPayments(),
         empty: 'No payment transactions.',
@@ -327,6 +332,189 @@ class AdminPaymentsScreen extends StatelessWidget {
         },
       ),
     ],
+  );
+}
+
+class _BillingMaintenancePanel extends StatefulWidget {
+  const _BillingMaintenancePanel();
+  @override
+  State<_BillingMaintenancePanel> createState() =>
+      _BillingMaintenancePanelState();
+}
+
+class _BillingMaintenancePanelState extends State<_BillingMaintenancePanel> {
+  late Future<Map<String, dynamic>> overview;
+  bool saving = false;
+  bool checkingGoogle = false;
+  Map<String, dynamic>? googleDiagnostic;
+
+  Future<void> _checkGoogle() async {
+    setState(() => checkingGoogle = true);
+    try {
+      final result = await MapLovRepository.instance
+          .adminGooglePlayDiagnostic();
+      if (mounted) setState(() => googleDiagnostic = result);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Diagnostic indisponible ou accès administrateur refusé.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => checkingGoogle = false);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    overview = MapLovRepository.instance.adminBillingMaintenance();
+  }
+
+  Future<void> _policy(String value) async {
+    setState(() => saving = true);
+    try {
+      await MapLovRepository.instance.setPlatinumBenefitPolicy(value);
+      if (mounted) {
+        setState(
+          () => overview = MapLovRepository.instance.adminBillingMaintenance(),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Modification non autorisée ou indisponible.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Map<String, dynamic>>(
+    future: overview,
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return const Text(
+          'Supervision Billing indisponible. Accès administrateur requis.',
+        );
+      }
+      if (!snapshot.hasData) return const LinearProgressIndicator();
+      final data = snapshot.data!;
+      return Card(
+        child: ExpansionTile(
+          key: const Key('admin_billing_maintenance'),
+          title: const Text('Supervision Billing'),
+          children: [
+            TextButton(
+              onPressed: checkingGoogle ? null : _checkGoogle,
+              child: const Text('Diagnostic Google Play — lecture seule'),
+            ),
+            if (googleDiagnostic != null)
+              ListTile(
+                title: Text(
+                  googleDiagnostic!['error']?.toString() ??
+                      'Diagnostic terminé',
+                ),
+                subtitle: Text(
+                  'Configuration : ${googleDiagnostic!['configurationValid']} • OAuth : ${googleDiagnostic!['oauthObtained']}\n'
+                  'Catalogue : ${googleDiagnostic!['catalogReadable']} • ${googleDiagnostic!['counts'] ?? ''}\n'
+                  'Les permissions de paiement et remboursement ne sont pas prouvées par cette lecture.',
+                ),
+              ),
+            ListTile(
+              title: const Text('Avantages Platinum non utilisés'),
+              subtitle: const Text(
+                'La règle choisie s’applique aux prochaines allocations.',
+              ),
+              trailing: PopupMenuButton<String>(
+                enabled: !saving,
+                onSelected: _policy,
+                itemBuilder: (_) => const [
+                  PopupMenuItem(
+                    value: 'expire',
+                    child: Text('Expiration en fin de période'),
+                  ),
+                  PopupMenuItem(
+                    value: 'carry',
+                    child: Text('Report des avantages'),
+                  ),
+                ],
+                child: Text(
+                  data['policy'] == 'carry' ? 'Report' : 'Expiration',
+                ),
+              ),
+            ),
+            ListTile(
+              title: const Text('Dernier balayage des remboursements'),
+              subtitle: Text(
+                _adminDate((data['scan'] as Map?)?['last_success_at']),
+              ),
+            ),
+            for (final section in const {
+              'errors': 'Transactions à reprendre',
+              'refunds': 'Remboursements Google',
+              'rtdn': 'Notifications à traiter',
+              'allocations': 'Allocations Platinum',
+              'jobs': 'Tâches serveur',
+            }.entries)
+              ExpansionTile(
+                title: Text(section.value),
+                children: [
+                  if ((data[section.key] as List? ?? const []).isEmpty)
+                    const ListTile(title: Text('Aucun élément.')),
+                  for (final row in (data[section.key] as List? ?? const []))
+                    ListTile(
+                      title: Text(
+                        (row['product_id'] ??
+                                row['task'] ??
+                                row['order_id'] ??
+                                row['user_id'] ??
+                                row['message_id'] ??
+                                '')
+                            .toString(),
+                      ),
+                      subtitle: Text(
+                        [
+                          'État : ${row['state'] ?? row['status'] ?? 'attribué'}',
+                          if (row['starts_at'] != null)
+                            'Début : ${_adminDate(row['starts_at'])}',
+                          if (row['ends_at'] != null)
+                            'Fin : ${_adminDate(row['ends_at'])}',
+                          if (row['boosts_remaining'] != null)
+                            'Boosts : ${row['boosts_remaining']} • Super Likes : ${row['super_likes_remaining']}',
+                          if (row['attempts'] != null ||
+                              row['finalization_attempts'] != null)
+                            'Tentatives : ${row['attempts'] ?? row['finalization_attempts']}',
+                          if (row['quantity'] != null)
+                            'Quantité remboursée : ${row['quantity']}',
+                          if (row['last_error_code'] != null)
+                            'Code : ${row['last_error_code']}',
+                          if (row['reference'] != null)
+                            'Référence : ${row['reference']}',
+                        ].join('\n'),
+                      ),
+                    ),
+                ],
+              ),
+            TextButton(
+              onPressed: () => setState(
+                () => overview = MapLovRepository.instance
+                    .adminBillingMaintenance(),
+              ),
+              child: const Text('Actualiser'),
+            ),
+          ],
+        ),
+      );
+    },
   );
 }
 

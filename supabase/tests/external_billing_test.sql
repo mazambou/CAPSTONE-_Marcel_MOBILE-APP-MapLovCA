@@ -159,6 +159,9 @@ select lives_ok(
   $$,
   'replaying the same provider event succeeds idempotently'
 );
+-- Inspect the result as the test administrator. The service role invokes the
+-- guarded SECURITY DEFINER RPC; it need not have direct ledger table access.
+reset role;
 select is(
   (
     select tier::text

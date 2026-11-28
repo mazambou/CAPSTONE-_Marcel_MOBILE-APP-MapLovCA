@@ -11,6 +11,7 @@ class SecretGardenScreen extends StatefulWidget {
 class _SecretGardenScreenState extends State<SecretGardenScreen> {
   String duration = '10 min';
   late Future<List<GardenAlbumItem>> albums;
+  final Set<String> requesting = {};
 
   @override
   void initState() {
@@ -31,6 +32,7 @@ class _SecretGardenScreenState extends State<SecretGardenScreen> {
       (album.expiresAt == null || album.expiresAt!.isAfter(DateTime.now()));
 
   Future<void> _request(GardenAlbumItem album) async {
+    if (requesting.contains(album.id)) return;
     if (!await _requireSubscriptionFeature(
       context,
       requirement: _SubscriptionRequirement.premiumPlus,
@@ -38,6 +40,8 @@ class _SecretGardenScreenState extends State<SecretGardenScreen> {
     )) {
       return;
     }
+    if (!mounted) return;
+    setState(() => requesting.add(album.id));
     try {
       await MapLovRepository.instance.requestGardenAccess(album.id, seconds);
       if (mounted) {
@@ -56,6 +60,8 @@ class _SecretGardenScreenState extends State<SecretGardenScreen> {
           SnackBar(content: Text('Unable to request access: $error')),
         );
       }
+    } finally {
+      if (mounted) setState(() => requesting.remove(album.id));
     }
   }
 
@@ -98,6 +104,17 @@ class _SecretGardenScreenState extends State<SecretGardenScreen> {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
           }
+          if (snapshot.hasError) {
+            return TextButton.icon(
+              onPressed: () => setState(() {
+                albums = MapLovRepository.instance.gardenAlbums(
+                  ownerId: widget.owner?.id,
+                );
+              }),
+              icon: const Icon(Icons.refresh),
+              label: const Text('Unable to load private albums. Retry'),
+            );
+          }
           final items = snapshot.data ?? const <GardenAlbumItem>[];
           if (items.isEmpty) {
             return const Text('No private album is available.');
@@ -106,31 +123,54 @@ class _SecretGardenScreenState extends State<SecretGardenScreen> {
             children: items.map((album) {
               final hasAccess = widget.owner == null || _hasActiveAccess(album);
               return Card(
-                child: ListTile(
-                  leading: const Icon(
-                    Icons.lock_outline,
-                    color: AppColors.coral,
-                  ),
-                  title: Text(album.title),
-                  subtitle: Text('${album.photoCount} private photos'),
-                  trailing: hasAccess
-                      ? const Icon(Icons.chevron_right)
-                      : album.accessStatus == 'pending'
-                      ? const Chip(label: Text('Pending'))
-                      : FilledButton(
-                          onPressed: () => _request(album),
-                          child: const Text('Request access'),
-                        ),
-                  onTap: hasAccess
-                      ? () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => GardenViewerScreen(album: album),
+                key: Key('private_album_${album.id}'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ListTile(
+                      leading: const Icon(
+                        Icons.lock_outline,
+                        color: AppColors.coral,
+                      ),
+                      title: Text(album.title),
+                      subtitle: Text(
+                        '${album.photoCount} private photos',
+                        key: Key('album_photo_count_${album.id}'),
+                      ),
+                      trailing: hasAccess
+                          ? const Icon(Icons.chevron_right)
+                          : null,
+                      onTap: hasAccess
+                          ? () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    GardenViewerScreen(album: album),
+                              ),
+                            )
+                          : null,
+                    ),
+                    if (!hasAccess)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                        child: FilledButton.icon(
+                          key: Key('request_album_access_${album.id}'),
+                          onPressed:
+                              album.accessStatus == 'pending' ||
+                                  requesting.contains(album.id)
+                              ? null
+                              : () => _request(album),
+                          icon: const Icon(Icons.lock_open_outlined),
+                          label: Text(
+                            album.accessStatus == 'pending'
+                                ? 'Pending'
+                                : requesting.contains(album.id)
+                                ? 'Sending…'
+                                : 'Request access',
                           ),
-                        )
-                      : album.accessStatus == 'pending'
-                      ? null
-                      : () => _request(album),
+                        ),
+                      ),
+                  ],
                 ),
               );
             }).toList(),

@@ -8,7 +8,8 @@ bool newAccountVisibleToTier({
 }) {
   if (isOwner) return true;
   final age = (now ?? DateTime.now()).toUtc().difference(createdAt.toUtc());
-  final vip = viewerTier == 'vip' || viewerTier == 'elite';
+  final vip =
+      viewerTier == 'vip' || viewerTier == 'elite' || viewerTier == 'platinum';
   if (age < const Duration(days: 7)) return vip;
   if (age < const Duration(days: 14)) return vip || viewerTier == 'plus';
   return true;
@@ -60,6 +61,7 @@ class UserProfile {
     this.isVerified = false,
     this.isFaceVerified = false,
     this.isVip = false,
+    this.isPlatinum = false,
     this.gender = '',
     this.languages = const [],
     this.relationshipGoal = '',
@@ -121,6 +123,7 @@ class UserProfile {
   final bool isVerified;
   final bool isFaceVerified;
   final bool isVip;
+  final bool isPlatinum;
   final String gender;
   final List<String> languages;
   final String relationshipGoal;

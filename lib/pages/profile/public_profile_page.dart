@@ -15,11 +15,13 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
   late bool liked = widget.profile?.likedByMe ?? false;
   FriendshipItem? friendship;
   bool friendshipLoading = true;
+  Future<List<GardenAlbumItem>>? _privateAlbums;
 
   @override
   void initState() {
     super.initState();
     if (AuthService.instance.needsEmailVerificationReminder) return;
+    _reloadPrivateAlbums();
     final id = widget.profile?.id;
     if (id != null && id.isNotEmpty) {
       unawaited(_refreshBlockState(id));
@@ -40,6 +42,12 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
   void dispose() {
     _blockRefreshTimer?.cancel();
     super.dispose();
+  }
+
+  void _reloadPrivateAlbums() {
+    _privateAlbums = MapLovRepository.instance.gardenAlbums(
+      ownerId: (widget.profile ?? demoProfileOrUnavailable).id,
+    );
   }
 
   Future<void> _refreshBlockState(String id) async {
@@ -314,7 +322,13 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
                       fontWeight: FontWeight.w800,
                     ),
                   ),
-                  if (selectedProfile.isVip) const _VipBadge(),
+                  if (selectedProfile.isPlatinum)
+                    const Chip(
+                      avatar: Icon(Icons.diamond_outlined, size: 18),
+                      label: Text('Platinum'),
+                    )
+                  else if (selectedProfile.isVip)
+                    const _VipBadge(),
                 ],
               ),
             ),
@@ -436,26 +450,39 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: _ProfileAlbumCard(
-                key: const Key('secret_garden_album'),
-                title: 'Secret Garden',
-                subtitle: 'Permission required',
-                imagePath:
-                    'assets/secret_garden/secret_garden_locked_placeholder.png',
-                icon: Icons.lock_outline,
-                locked: true,
-                onTap: () async {
-                  if (!await _allowProfileAction('other') || !context.mounted) {
-                    return;
-                  }
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) =>
-                          SecretGardenScreen(owner: selectedProfile),
-                    ),
-                  );
-                },
+              child: FutureBuilder<List<GardenAlbumItem>>(
+                future: _privateAlbums,
+                builder: (context, snapshot) => _ProfileAlbumCard(
+                  key: const Key('secret_garden_album'),
+                  title: 'Secret Garden',
+                  showPhotoCount: true,
+                  photoCount: snapshot.hasData
+                      ? snapshot.data!.fold<int>(
+                          0,
+                          (total, album) => total + album.photoCount,
+                        )
+                      : null,
+                  subtitle: 'Permission required',
+                  imagePath:
+                      'assets/secret_garden/secret_garden_locked_placeholder.png',
+                  icon: Icons.lock_outline,
+                  locked: true,
+                  onTap: () async {
+                    if (!await _allowProfileAction('other') ||
+                        !context.mounted) {
+                      return;
+                    }
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            SecretGardenScreen(owner: selectedProfile),
+                      ),
+                    ).then((_) {
+                      if (mounted) setState(_reloadPrivateAlbums);
+                    });
+                  },
+                ),
               ),
             ),
           ],
@@ -537,6 +564,8 @@ class _ProfileAlbumCard extends StatelessWidget {
     required this.icon,
     required this.onTap,
     this.locked = false,
+    this.showPhotoCount = false,
+    this.photoCount,
   });
 
   final String title;
@@ -545,6 +574,8 @@ class _ProfileAlbumCard extends StatelessWidget {
   final IconData icon;
   final VoidCallback onTap;
   final bool locked;
+  final bool showPhotoCount;
+  final int? photoCount;
 
   @override
   Widget build(BuildContext context) {
@@ -593,12 +624,37 @@ class _ProfileAlbumCard extends StatelessWidget {
                       Icon(icon, color: AppColors.coral, size: 18),
                       const SizedBox(width: 5),
                       Expanded(
-                        child: Text(
-                          title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w800),
-                        ),
+                        child: showPhotoCount
+                            ? Wrap(
+                                spacing: 6,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    title,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  Text(
+                                    photoCount == null
+                                        ? '…'
+                                        : '$photoCount photos',
+                                    key: const Key('secret_garden_photo_count'),
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      color: AppColors.grayText,
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : Text(
+                                title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
                       ),
                     ],
                   ),

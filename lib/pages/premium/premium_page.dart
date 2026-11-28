@@ -77,6 +77,9 @@ class PremiumScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      return const GooglePlayPlansScreen();
+    }
     return Scaffold(
       backgroundColor: AppColors.white,
       body: SafeArea(

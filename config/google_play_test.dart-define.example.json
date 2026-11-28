@@ -1,0 +1,7 @@
+{
+  "BILLING_TEST_MODE": true,
+  "BILLING_TEST_PROJECT_REF": "heqkgexzlhdnmrkuikle",
+  "GOOGLE_PLAY_PURCHASES_ENABLED": true,
+  "SUPABASE_URL": "https://heqkgexzlhdnmrkuikle.supabase.co",
+  "SUPABASE_PUBLISHABLE_KEY": "REPLACE_WITH_PROJECT_PUBLISHABLE_KEY"
+}

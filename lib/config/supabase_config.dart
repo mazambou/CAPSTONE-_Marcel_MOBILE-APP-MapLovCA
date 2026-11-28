@@ -2,6 +2,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app_config.dart';
 import 'env.dart';
+import 'billing_test_config.dart';
 
 abstract final class SupabaseConfig {
   /// Keeps widget tests deterministic while development and release builds
@@ -12,6 +13,12 @@ abstract final class SupabaseConfig {
       !forceUiOnlyForTesting && AppConfig.hasSupabaseConfiguration;
 
   static Future<void> initialize() async {
+    BillingTestConfig.validate(
+      testMode: BillingTestConfig.enabled,
+      url: Env.supabaseUrl,
+      key: const String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY'),
+      testProjectRef: BillingTestConfig.projectRef,
+    );
     if (!isConfigured) return;
 
     await Supabase.initialize(

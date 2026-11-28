@@ -442,6 +442,26 @@ verify_jwt = true
 [functions.store-subscription-events]
 verify_jwt = false
 
+[functions.google-play-rtdn]
+# Google RS256 OIDC is validated inside the handler, not as a Supabase JWT.
+verify_jwt = false
+
+[functions.google-play-reconcile]
+# Server-only job authenticates the service-role secret inside the handler.
+verify_jwt = false
+
+[functions.billing-maintenance]
+# Disabled by default; exact service bearer checked inside the handler.
+verify_jwt = false
+
+[functions.google-play-test-access]
+# Supabase getUser validates the caller inside the handler.
+verify_jwt = false
+
+[functions.google-play-diagnostics]
+# Authenticated active full administrator only; catalog reads, no mutation.
+verify_jwt = false
+
 [functions.create-external-checkout]
 verify_jwt = true
 

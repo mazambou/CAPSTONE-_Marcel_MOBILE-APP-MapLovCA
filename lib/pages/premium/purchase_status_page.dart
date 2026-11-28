@@ -27,6 +27,8 @@ class PurchaseStatusScreen extends StatelessWidget {
           Text(
             verified
                 ? 'Welcome to $planName!'
+                : service.purchasePending
+                ? 'Payment pending in Google Play.'
                 : failed
                 ? 'Purchase not activated'
                 : 'Verifying your purchase…',
@@ -44,6 +46,10 @@ class PurchaseStatusScreen extends StatelessWidget {
             style: const TextStyle(color: AppColors.grayText),
           ),
           const SizedBox(height: 26),
+          if (service.finalizationPending)
+            const Text(
+              'Your benefits are saved. Store confirmation will be retried automatically.',
+            ),
           if (verified)
             _PrimaryButton(
               'Start exploring',

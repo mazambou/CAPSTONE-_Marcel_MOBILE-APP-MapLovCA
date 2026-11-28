@@ -1,7 +1,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(11);
+select plan(13);
 
 select has_function(
   'public',
@@ -93,8 +93,16 @@ insert into public.profile_photos(
 select gen_random_uuid(), test_user.id,
        test_user.id || '/primary.jpg', 0, true, 'visible',
        now() - interval '2 days'
-from discover_test_users test_user
-where test_user.ordinal > 0;
+from discover_test_users test_user;
+
+-- The validated photo gate also applies to the viewer. Exercise real tier
+-- ordering with the global promotion ended only inside this rolled-back test.
+update private.founding_vip_promotion set ended_at=now() where singleton;
+insert into public.subscriptions(user_id,tier,provider,status,current_period_start,current_period_end,is_current)
+select id,case ordinal when 1 then 'platinum'::public.subscription_tier
+  when 3 then 'vip'::public.subscription_tier else 'plus'::public.subscription_tier end,
+  'manual','active',now(),now()+interval '1 month',true
+from discover_test_users where ordinal in (1,3,4);
 
 -- Candidate 1 has a non-primary photo with more likes. Discover must retain it
 -- for the existing Most liked photos section while using the primary for cards.
@@ -151,6 +159,15 @@ select is(
   30,
   'the first Discover page contains 30 profiles'
 );
+select is((select (item_cursor->>'tier')::integer from first_discover_page
+  order by (item_cursor->>'tier')::integer desc limit 1),3,
+  'Platinum candidates are ranked first');
+select is((select array_agg(rank order by position) from (
+  select (page.item_cursor->>'tier')::integer as rank, row_number() over () as position
+  from public.discover_profiles_page('Discover',
+    '{"genders":["Woman"],"minimum_age":18,"maximum_age":80,"location_mode":"near_me","required_location":false}',null,20) page
+  limit 4
+) ranked),array[3,2,1,0], 'Discovery returns Platinum, VIP, Plus, Free in order');
 select ok(
   (select bool_and(has_more) from first_discover_page),
   'the first page announces another page'
@@ -188,7 +205,9 @@ select * from public.discover_profiles_page(
     'required_location', false
   ),
   (select item_cursor from first_discover_page
-   order by (item_cursor->>'popularity')::bigint,
+   order by (item_cursor->>'tier')::integer,
+            (item_cursor->>'boost')::integer,
+            (item_cursor->>'popularity')::bigint,
             (item_cursor->>'new')::integer,
             (item_cursor->>'engagement')::integer,
             (item_cursor->>'compatibility')::integer,

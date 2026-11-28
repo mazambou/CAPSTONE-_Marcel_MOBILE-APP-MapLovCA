@@ -1,22 +1,27 @@
-import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { Buffer } from 'node:buffer';
+import {
+  createClient,
+  SupabaseClient,
+} from "https://esm.sh/@supabase/supabase-js@2";
+import { Buffer } from "node:buffer";
+import { googleSubscriptionTiers } from "./google_play_catalog.ts";
+import { parseGoogleSubscription } from "./google_play_model.ts";
 import {
   AppStoreServerAPIClient,
   Environment,
   SignedDataVerifier,
-} from 'npm:@apple/app-store-server-library@3.1.0';
+} from "npm:@apple/app-store-server-library@3.1.0";
 
-export type StoreProvider = 'apple' | 'google';
+export type StoreProvider = "apple" | "google";
 export type StoreEventType =
-  | 'purchase'
-  | 'restore'
-  | 'renewal'
-  | 'cancellation'
-  | 'expiration'
-  | 'refund'
-  | 'billing_issue'
-  | 'recovery'
-  | 'plan_change';
+  | "purchase"
+  | "restore"
+  | "renewal"
+  | "cancellation"
+  | "expiration"
+  | "refund"
+  | "billing_issue"
+  | "recovery"
+  | "plan_change";
 
 export type VerifiedStoreEvent = {
   provider: StoreProvider;
@@ -26,8 +31,14 @@ export type VerifiedStoreEvent = {
   providerTransactionId: string;
   originalTransactionId?: string;
   productId: string;
-  tier: 'plus' | 'vip';
-  status: 'pending' | 'active' | 'past_due' | 'cancelled' | 'expired' | 'refunded';
+  tier: "plus" | "vip" | "platinum";
+  status:
+    | "pending"
+    | "active"
+    | "past_due"
+    | "cancelled"
+    | "expired"
+    | "refunded";
   periodStart?: string;
   periodEnd?: string;
   autoRenewEnabled: boolean;
@@ -37,22 +48,18 @@ export type VerifiedStoreEvent = {
   metadata: Record<string, unknown>;
 };
 
-const productTiers: Record<string, 'plus' | 'vip'> = {
-  maplov_plus_monthly: 'plus',
-  maplov_elite_monthly: 'vip',
-  maplov_vip_monthly: 'vip',
-};
-
-export function tierForProduct(productId: string): 'plus' | 'vip' {
-  const tier = productTiers[productId];
-  if (!tier) throw new Error(`Unknown MapLov subscription product: ${productId}`);
+export function tierForProduct(productId: string): "plus" | "vip" | "platinum" {
+  const tier = googleSubscriptionTiers[productId];
+  if (!tier) {
+    throw new Error(`Unknown MapLov subscription product: ${productId}`);
+  }
   return tier;
 }
 
 export function adminClient(): SupabaseClient {
   return createClient(
-    requiredEnv('SUPABASE_URL'),
-    requiredEnv('SUPABASE_SERVICE_ROLE_KEY'),
+    requiredEnv("SUPABASE_URL"),
+    requiredEnv("SUPABASE_SERVICE_ROLE_KEY"),
     { auth: { persistSession: false, autoRefreshToken: false } },
   );
 }
@@ -62,7 +69,7 @@ export async function applyVerifiedStoreEvent(
   event: VerifiedStoreEvent,
   userId?: string,
 ): Promise<string> {
-  const { data, error } = await admin.rpc('apply_store_subscription_event', {
+  const { data, error } = await admin.rpc("apply_store_subscription_event", {
     user_id_value: userId ?? null,
     provider_value: event.provider,
     provider_event_id_value: event.providerEventId,
@@ -92,59 +99,78 @@ function requiredEnv(name: string): string {
 }
 
 function toBase64Url(value: Uint8Array | string): string {
-  const bytes = typeof value === 'string' ? new TextEncoder().encode(value) : value;
-  return Buffer.from(bytes).toString('base64url');
+  const bytes = typeof value === "string"
+    ? new TextEncoder().encode(value)
+    : value;
+  return Buffer.from(bytes).toString("base64url");
 }
 
 function pemToBytes(pem: string): Uint8Array {
   const encoded = pem
-    .replace(/-----BEGIN PRIVATE KEY-----/g, '')
-    .replace(/-----END PRIVATE KEY-----/g, '')
-    .replace(/\\n/g, '')
-    .replace(/\s/g, '');
-  return Uint8Array.from(Buffer.from(encoded, 'base64'));
+    .replace(/-----BEGIN PRIVATE KEY-----/g, "")
+    .replace(/-----END PRIVATE KEY-----/g, "")
+    .replace(/\\n/g, "")
+    .replace(/\s/g, "");
+  return Uint8Array.from(Buffer.from(encoded, "base64"));
 }
 
 let googleAccessToken: { value: string; expiresAt: number } | undefined;
 
-async function getGoogleAccessToken(): Promise<string> {
-  if (googleAccessToken && googleAccessToken.expiresAt > Date.now() + 60_000) {
+export async function getGoogleAccessToken(
+  forceRefresh = false,
+): Promise<string> {
+  if (
+    !forceRefresh && googleAccessToken &&
+    googleAccessToken.expiresAt > Date.now() + 60_000
+  ) {
     return googleAccessToken.value;
   }
-  const credentials = JSON.parse(requiredEnv('GOOGLE_PLAY_SERVICE_ACCOUNT_JSON'));
+  const credentials = JSON.parse(
+    requiredEnv("GOOGLE_PLAY_SERVICE_ACCOUNT_JSON"),
+  );
+  if (
+    credentials.client_email !==
+      "maplov-billing@maplov.iam.gserviceaccount.com" ||
+    typeof credentials.private_key !== "string"
+  ) throw new Error("GOOGLE_BILLING_CREDENTIALS_INVALID");
   const now = Math.floor(Date.now() / 1000);
-  const header = toBase64Url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const header = toBase64Url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
   const claims = toBase64Url(JSON.stringify({
     iss: credentials.client_email,
-    scope: 'https://www.googleapis.com/auth/androidpublisher',
-    aud: 'https://oauth2.googleapis.com/token',
+    scope: "https://www.googleapis.com/auth/androidpublisher",
+    aud: "https://oauth2.googleapis.com/token",
     iat: now,
     exp: now + 3600,
   }));
   const unsigned = `${header}.${claims}`;
   const key = await crypto.subtle.importKey(
-    'pkcs8',
-    pemToBytes(credentials.private_key),
-    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    "pkcs8",
+    new Uint8Array(pemToBytes(credentials.private_key)).buffer,
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
     false,
-    ['sign'],
+    ["sign"],
   );
   const signature = await crypto.subtle.sign(
-    'RSASSA-PKCS1-v1_5',
+    "RSASSA-PKCS1-v1_5",
     key,
     new TextEncoder().encode(unsigned),
   );
   const assertion = `${unsigned}.${toBase64Url(new Uint8Array(signature))}`;
-  const response = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+  const response = await fetch("https://oauth2.googleapis.com/token", {
+    signal: AbortSignal.timeout(15_000),
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
-      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
       assertion,
     }),
   });
   if (!response.ok) throw new Error(`Google OAuth failed (${response.status})`);
   const body = await response.json();
+  if (
+    typeof body.access_token !== "string" ||
+    !Number.isFinite(Number(body.expires_in))
+  ) throw new Error("GOOGLE_OAUTH_RESPONSE_INVALID");
   googleAccessToken = {
     value: body.access_token,
     expiresAt: Date.now() + Number(body.expires_in ?? 3600) * 1000,
@@ -152,91 +178,82 @@ async function getGoogleAccessToken(): Promise<string> {
   return googleAccessToken.value;
 }
 
-async function googlePublisherRequest(path: string, init?: RequestInit): Promise<Response> {
-  const token = await getGoogleAccessToken();
-  return fetch(`https://androidpublisher.googleapis.com${path}`, {
-    ...init,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-      ...(init?.headers ?? {}),
-    },
-  });
-}
-
-function googleStatus(state: string, expiresAt?: string): VerifiedStoreEvent['status'] {
-  switch (state) {
-    case 'SUBSCRIPTION_STATE_ACTIVE':
-    case 'SUBSCRIPTION_STATE_IN_GRACE_PERIOD':
-      return 'active';
-    case 'SUBSCRIPTION_STATE_CANCELED':
-      return !expiresAt || Date.parse(expiresAt) > Date.now() ? 'cancelled' : 'expired';
-    case 'SUBSCRIPTION_STATE_EXPIRED':
-      return 'expired';
-    case 'SUBSCRIPTION_STATE_ON_HOLD':
-    case 'SUBSCRIPTION_STATE_PAUSED':
-      return 'past_due';
-    default:
-      return 'pending';
+export async function googlePublisherRequest(
+  path: string,
+  init?: RequestInit,
+): Promise<Response> {
+  if (!path.startsWith("/androidpublisher/v3/applications/")) {
+    throw new Error("INVALID_GOOGLE_API_PATH");
   }
+  const token = await getGoogleAccessToken();
+  const response = await fetch(
+    `https://androidpublisher.googleapis.com${path}`,
+    {
+      ...init,
+      signal: AbortSignal.timeout(15_000),
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+    },
+  );
+  if (response.status === 401) googleAccessToken = undefined;
+  return response;
 }
 
 export async function verifyGoogleSubscription(
   purchaseToken: string,
   requestedProductId?: string,
-  eventType: StoreEventType = 'purchase',
+  eventType: StoreEventType = "purchase",
   providerEventId?: string,
 ): Promise<VerifiedStoreEvent> {
-  const packageName = Deno.env.get('GOOGLE_PLAY_PACKAGE_NAME') ?? 'ca.maplov.app';
-  const path = `/androidpublisher/v3/applications/${encodeURIComponent(packageName)}` +
+  const packageName = Deno.env.get("GOOGLE_PLAY_PACKAGE_NAME") ??
+    "ca.maplov.app";
+  if (packageName !== "ca.maplov.app") {
+    throw new Error("INVALID_GOOGLE_PACKAGE_CONFIGURATION");
+  }
+  const verifiedAt = new Date().toISOString();
+  const path =
+    `/androidpublisher/v3/applications/${encodeURIComponent(packageName)}` +
     `/purchases/subscriptionsv2/tokens/${encodeURIComponent(purchaseToken)}`;
   const response = await googlePublisherRequest(path);
-  if (!response.ok) throw new Error(`Google Play rejected the purchase (${response.status})`);
+  if (!response.ok) {
+    throw new Error(`Google Play rejected the purchase (${response.status})`);
+  }
   const purchase = await response.json();
-  const lineItem = purchase.lineItems?.find(
-    (item: Record<string, unknown>) => !requestedProductId || item.productId === requestedProductId,
-  ) ?? purchase.lineItems?.[0];
-  if (!lineItem?.productId || !lineItem?.expiryTime) {
-    throw new Error('Google Play returned no matching subscription line item');
-  }
-  if (requestedProductId && lineItem.productId !== requestedProductId) {
-    throw new Error('Google Play product does not match the requested product');
-  }
-  const status = googleStatus(purchase.subscriptionState, lineItem.expiryTime);
-  const autoRenewEnabled = lineItem.autoRenewingPlan?.autoRenewEnabled === true;
-  const transactionId = lineItem.latestSuccessfulOrderId ?? purchase.latestOrderId ?? purchaseToken;
-
-  if (purchase.acknowledgementState === 'ACKNOWLEDGEMENT_STATE_PENDING' && status === 'active') {
-    const acknowledgePath = `/androidpublisher/v3/applications/${encodeURIComponent(packageName)}` +
-      `/purchases/subscriptions/${encodeURIComponent(lineItem.productId)}` +
-      `/tokens/${encodeURIComponent(purchaseToken)}:acknowledge`;
-    const acknowledge = await googlePublisherRequest(acknowledgePath, {
-      method: 'POST',
-      body: JSON.stringify({}),
-    });
-    if (!acknowledge.ok) {
-      throw new Error(`Google Play acknowledgement failed (${acknowledge.status})`);
-    }
-  }
-
+  const snapshot = parseGoogleSubscription(
+    purchase,
+    purchaseToken,
+    requestedProductId,
+    verifiedAt,
+  );
+  const tokenHash = Array.from(
+    new Uint8Array(
+      await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(purchaseToken),
+      ),
+    ),
+  )
+    .map((value) => value.toString(16).padStart(2, "0")).join("");
+  const transactionId = snapshot.orderId ?? `pending:${tokenHash}`;
   return {
-    provider: 'google',
+    provider: "google",
     providerEventId: providerEventId ?? `client:${eventType}:${transactionId}`,
     eventType,
-    externalSubscriptionId: purchaseToken,
+    externalSubscriptionId: `gplay:${tokenHash}`,
     providerTransactionId: transactionId,
-    originalTransactionId: purchase.linkedPurchaseToken ?? purchaseToken,
-    productId: lineItem.productId,
-    tier: tierForProduct(lineItem.productId),
-    status,
-    periodStart: purchase.startTime,
-    periodEnd: lineItem.expiryTime,
-    autoRenewEnabled,
-    environment: purchase.testPurchase ? 'sandbox' : 'production',
+    productId: snapshot.productId,
+    tier: tierForProduct(snapshot.productId),
+    status: snapshot.status,
+    periodStart: snapshot.periodStart,
+    periodEnd: snapshot.periodEnd,
+    autoRenewEnabled: snapshot.autoRenewEnabled,
+    environment: snapshot.environment,
     metadata: {
       packageName,
-      purchaseToken,
-      linkedPurchaseToken: purchase.linkedPurchaseToken,
+      google_token_hash: tokenHash,
+      base_plan_id: snapshot.basePlanId,
       subscriptionState: purchase.subscriptionState,
       acknowledgementState: purchase.acknowledgementState,
     },
@@ -249,19 +266,25 @@ type AppleRuntime = {
   environment: string;
 };
 
-function appleRuntime(environment: 'production' | 'sandbox'): AppleRuntime {
-  const bundleId = Deno.env.get('APPLE_BUNDLE_ID') ?? 'ca.maplov.app';
-  const rootCertificates = JSON.parse(requiredEnv('APPLE_ROOT_CERTIFICATES_BASE64'))
-    .map((value: string) => Buffer.from(value, 'base64'));
-  const production = environment === 'production';
-  const appAppleIdText = Deno.env.get('APPLE_APP_ID');
-  const appAppleId = production && appAppleIdText ? Number(appAppleIdText) : undefined;
-  const selectedEnvironment = production ? Environment.PRODUCTION : Environment.SANDBOX;
+function appleRuntime(environment: "production" | "sandbox"): AppleRuntime {
+  const bundleId = Deno.env.get("APPLE_BUNDLE_ID") ?? "ca.maplov.app";
+  const rootCertificates = JSON.parse(
+    requiredEnv("APPLE_ROOT_CERTIFICATES_BASE64"),
+  )
+    .map((value: string) => Buffer.from(value, "base64"));
+  const production = environment === "production";
+  const appAppleIdText = Deno.env.get("APPLE_APP_ID");
+  const appAppleId = production && appAppleIdText
+    ? Number(appAppleIdText)
+    : undefined;
+  const selectedEnvironment = production
+    ? Environment.PRODUCTION
+    : Environment.SANDBOX;
   return {
     client: new AppStoreServerAPIClient(
-      requiredEnv('APPLE_IAP_PRIVATE_KEY').replace(/\\n/g, '\n'),
-      requiredEnv('APPLE_IAP_KEY_ID'),
-      requiredEnv('APPLE_IAP_ISSUER_ID'),
+      requiredEnv("APPLE_IAP_PRIVATE_KEY").replace(/\\n/g, "\n"),
+      requiredEnv("APPLE_IAP_KEY_ID"),
+      requiredEnv("APPLE_IAP_ISSUER_ID"),
       bundleId,
       selectedEnvironment,
     ),
@@ -280,23 +303,24 @@ export async function decodeAppleNotification(signedPayload: string): Promise<{
   runtime: AppleRuntime;
   notification: Record<string, any>;
 }> {
-  let lastError: unknown;
-  for (const environment of ['production', 'sandbox'] as const) {
+  for (const environment of ["production", "sandbox"] as const) {
     try {
       const runtime = appleRuntime(environment);
-      const notification = await runtime.verifier.verifyAndDecodeNotification(signedPayload);
+      const notification = await runtime.verifier.verifyAndDecodeNotification(
+        signedPayload,
+      );
       return { runtime, notification: notification as Record<string, any> };
-    } catch (error) {
-      lastError = error;
-    }
+    } catch (_) { /* Try the other verified Apple environment. */ }
   }
-  throw new Error(`Apple notification signature is invalid: ${lastError}`);
+  throw new Error("Apple notification signature is invalid");
 }
 
 function appleDate(value: unknown): string | undefined {
-  if (typeof value !== 'number' && typeof value !== 'string') return undefined;
+  if (typeof value !== "number" && typeof value !== "string") return undefined;
   const numeric = Number(value);
-  const date = Number.isFinite(numeric) ? new Date(numeric) : new Date(String(value));
+  const date = Number.isFinite(numeric)
+    ? new Date(numeric)
+    : new Date(String(value));
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
@@ -307,22 +331,26 @@ export function appleEventFromTransaction(
   providerEventId: string,
   autoRenewEnabled = true,
 ): VerifiedStoreEvent {
-  if (!transaction.transactionId || !transaction.originalTransactionId || !transaction.productId) {
-    throw new Error('Apple returned incomplete transaction data');
+  if (
+    !transaction.transactionId || !transaction.originalTransactionId ||
+    !transaction.productId
+  ) {
+    throw new Error("Apple returned incomplete transaction data");
   }
   const periodEnd = appleDate(transaction.expiresDate);
+  if (!periodEnd) throw new Error("Apple returned no subscription expiry");
   const revoked = transaction.revocationDate != null;
-  const status: VerifiedStoreEvent['status'] = revoked
-    ? 'refunded'
+  const status: VerifiedStoreEvent["status"] = revoked
+    ? "refunded"
     : periodEnd && Date.parse(periodEnd) <= Date.now()
-    ? 'expired'
-    : eventType === 'cancellation'
-    ? 'cancelled'
-    : 'active';
+    ? "expired"
+    : eventType === "cancellation"
+    ? "cancelled"
+    : "active";
   return {
-    provider: 'apple',
+    provider: "apple",
     providerEventId,
-    eventType: revoked ? 'refund' : eventType,
+    eventType: revoked ? "refund" : eventType,
     externalSubscriptionId: transaction.originalTransactionId,
     providerTransactionId: transaction.transactionId,
     originalTransactionId: transaction.originalTransactionId,
@@ -332,7 +360,7 @@ export function appleEventFromTransaction(
     periodStart: appleDate(transaction.purchaseDate),
     periodEnd,
     autoRenewEnabled: revoked ? false : autoRenewEnabled,
-    amountMinor: typeof transaction.price === 'number'
+    amountMinor: typeof transaction.price === "number"
       ? Math.round(transaction.price / 10)
       : undefined,
     currencyCode: transaction.currency,
@@ -349,18 +377,20 @@ export function appleEventFromTransaction(
 export async function verifyAppleSubscription(
   transactionId: string,
   requestedProductId: string,
-  eventType: StoreEventType = 'purchase',
+  eventType: StoreEventType = "purchase",
 ): Promise<VerifiedStoreEvent> {
-  let lastError: unknown;
-  for (const environment of ['production', 'sandbox'] as const) {
+  for (const environment of ["production", "sandbox"] as const) {
     try {
       const runtime = appleRuntime(environment);
       const response = await runtime.client.getTransactionInfo(transactionId);
+      if (typeof response.signedTransactionInfo !== "string") {
+        throw new Error("Apple returned no signed transaction");
+      }
       const transaction = await runtime.verifier.verifyAndDecodeTransaction(
         response.signedTransactionInfo,
       ) as Record<string, any>;
       if (transaction.productId !== requestedProductId) {
-        throw new Error('Apple product does not match the requested product');
+        throw new Error("Apple product does not match the requested product");
       }
       return appleEventFromTransaction(
         transaction,
@@ -368,9 +398,7 @@ export async function verifyAppleSubscription(
         eventType,
         `client:${eventType}:${transaction.transactionId}`,
       );
-    } catch (error) {
-      lastError = error;
-    }
+    } catch (_) { /* Try the other verified Apple environment. */ }
   }
-  throw new Error(`Apple rejected the transaction: ${lastError}`);
+  throw new Error("Apple rejected the transaction");
 }

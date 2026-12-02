@@ -1,8 +1,192 @@
 # Audit et implémentation Google Play Billing — MapLov
 
-Date : 27 novembre 2026. Achats commerciaux toujours désactivés.
+Mise à jour : 2 décembre 2026. Achats commerciaux désactivés ; sandbox activé
+uniquement dans le périmètre serveur autorisé décrit ci-dessous.
+
+## Déploiement autorisé du 2 décembre 2026
+
+À la demande suivante de l'utilisateur, les éléments serveur en attente ont été
+livrés au projet `heqkgexzlhdnmrkuikle` :
+
+- Migration `202612010001_billing_display_evidence.sql` appliquée et enregistrée.
+  Le dry-run final confirme que la base distante est à jour.
+- `verify-store-purchase` v28, `google-play-rtdn` v9,
+  `store-subscription-events` v28, `google-play-reconcile` v4,
+  `billing-maintenance` v4 et `google-play-test-access` v4 sont actifs.
+  Ce dernier partage le runtime livré, sans modification de son autorisation.
+- Les réglages JWT existants sont conservés. Les routes Google refusent les
+  requêtes non authentifiées avec HTTP 401, y compris l'ancienne route RTDN.
+- Les comparaisons avant/après sont identiques pour les abonnements, soldes,
+  promotion, achat sandbox et les cinq Cron. Les empreintes des 35 secrets sont
+  inchangées. Aucune activation commerciale, modification Stripe/Apple ou
+  attribution supplémentaire n'a été effectuée.
+- La maintenance automatique de 12:15 UTC (07:15 à Toronto) est terminée avec
+  HTTP 200, sans erreur Google/remboursement et sans allocation Platinum.
+  Aucun achat n'était à retraiter pendant cette exécution ; les preuves de
+  prix/consommation historiques attendent donc une prochaine relecture éligible.
+
+Le CLI a signalé un échec de cache local pg-delta après l'application SQL ; la
+présence de la table, de la migration enregistrée et le dry-run final confirment
+que la migration elle-même a réussi. Aucun réglage Auth n'a été déployé : les
+valeurs factices de hook utilisées pour valider la configuration locale du CLI
+n'ont été transmises à aucun secret ni configuration distante.
+
+La livraison Flutter reste distincte : aucun commit/push, déploiement Cloudflare
+ou nouvelle compilation APK/AAB. L'utilisateur avait indiqué effectuer lui-même
+le commit déclenchant Cloudflare ; aucun accès de publication Cloudflare n'est
+configuré dans cette session.
+
+## Premier achat réel de recette : audit et corrections locales
+
+Les opérations de cette mission sont strictement locales, sauf les lectures de
+contrôle Supabase. Aucun secret, droit, solde ou abonnement distant n'a été modifié.
+Les activations historiques décrites plus bas ne sont pas de nouvelles opérations.
+
+### Constats en lecture seule
+
+- `super_likes_30` : un achat sandbox actif, un enregistrement de transaction,
+  une allocation de 30 crédits et un événement de solde `+30`, portant le solde
+  de 4 à 34. Aucune double attribution ; aucun remboursement enregistré.
+- Achat enregistré le 1er décembre 2026 à 21:09, heure de Toronto
+  (`2026-12-02T02:09:11Z`). Notification RTDN reçue et traitée une fois, sans erreur.
+- Le registre indique la finalisation terminée (`needs_finalization=none`,
+  `finalized_at` renseigné). Deux tentatives de finalisation ne constituent pas
+  deux attributions. Le snapshot initial conserve la demande de consommation.
+  Il ne contient pas de preuve Google relue après consommation : une nouvelle
+  lecture directe du fournisseur n'a pas été réalisée, les identifiants restant
+  exclusivement dans les secrets Edge et aucun déploiement n'étant autorisé.
+- Montant et devise actuels non renseignés : aucun prix n'a été inventé.
+- L'abonnement VIP manuel du compte n'a pas été modifié depuis le 21 juillet,
+  bien avant l'achat. Son expiration reste le **18 décembre 2026 à 10:53:32 à
+  Toronto** (`15:53:32Z`). Sa provenance stockée est explicitement
+  `purpose=temporary_feature_test`, et le RPC existant ne le marque pas comme
+  promotionnel. Cela contredit la provenance annoncée dans la demande : aucune
+  conversion de ce droit administratif en offre de bienvenue n'a été effectuée.
+  Le mécanisme de promotion, son seuil de 1 000 et toutes les dates sont préservés.
+
+### Corrections réalisées
+
+La confirmation distingue Super Likes, Boost, Pass national/international et
+abonnements Plus/VIP/Platinum. Quantités, durée, expiration et solde proviennent
+des droits réellement enregistrés pour l'utilisateur authentifié. En cas de
+lecture impossible, aucun solde fictif n'est affiché.
+
+Les offres de bienvenue identifiées par le RPC ou une provenance explicite
+affichent les trois mois gratuits et leur origine ; les attributions manuelles
+administratives restent distinctes. L'interface affiche l'expiration réelle et
+« renouvellement non applicable » pour ces deux sources, sans action d'annulation.
+Les abonnements payants gardent leurs actions de gestion. Le champ historique
+`auto_renew_enabled` n'a pas été corrigé en base pour produire cet affichage.
+
+Le tableau de bord Paiements existant reçoit des informations filtrées par un
+RPC réservé aux administrateurs complets actifs : produit, quantité, commande,
+date, fournisseur, statut, remboursement et environnement, avec états Google
+de confirmation/consommation lorsqu'ils ont été relus. Sandbox et attributions
+gratuites sont marqués non admissibles au chiffre d'affaires réel.
+
+L'enrichissement facultatif serveur relit les états puis `orders.get` après la
+finalisation existante. Il vérifie la correspondance commande/jeton/produit/
+quantité/plan avant d'enregistrer la monnaie Google. Les prix client et catalogue
+ne sont jamais une preuve financière. Un refus API, un prix absent ou une erreur
+d'enrichissement ne changent ni le résultat de paiement ni les droits attribués.
+Les informations financières restent privées ; aucun jeton ou reçu brut n'est
+renvoyé au client administrateur. Les montants sandbox ne sont pas copiés dans
+les anciennes colonnes de chiffre d'affaires.
+
+Les noms, durées, prix de boutique et statuts sont présentés selon la langue
+sélectionnée ; les catégories Google sans offre disponible sont masquées.
+
+### Livraison ultérieure nécessaire — non exécutée
+
+1. Revoir puis appliquer la seule nouvelle migration
+   `202612010001_billing_display_evidence.sql` : table privée de preuves et deux
+   RPC, sans mise à jour des abonnements, crédits ou promotions existants.
+2. Redéployer les consommateurs du runtime partagé : `verify-store-purchase`,
+   `google-play-rtdn`, `store-subscription-events`, `google-play-reconcile` et
+   `billing-maintenance`, après la migration.
+3. Livrer le client Flutter corrigé ultérieurement. Aucun APK/AAB n'a été recompilé.
+4. Vérifier les permissions de lecture de `orders.get` avec le compte de service
+   existant. Après livraison, une réconciliation ordinaire peut enrichir les
+   achats historiques ; un 403/404 conserve un montant explicitement non vérifié.
+
+Tests locaux : 62 tests Flutter, 83 tests TypeScript, contrôle Deno de 11 endpoints et 205 assertions
+SQL (19 nouvelles et 186 de régression), dans une base locale avec rollback des
+fixtures. L'analyse Flutter ne signale aucun problème.
+Les tests couvrent notamment la non-régression des attributions, le refus des
+preuves incohérentes, les accès non administratifs et la conservation intégrale
+du VIP et des crédits indépendants.
+
+## Activation sandbox limitée aux comptes vérifiés
+
+Seul le secret `GOOGLE_PLAY_ALLOW_TEST_PURCHASES=true` a changé. Les achats
+commerciaux restent désactivés, la maintenance reste active et les empreintes
+des trois paramètres de téléphonie sont inchangées. Les mécanismes existants
+de vérification et d'attribution sont conservés, sans développement supplémentaire.
+
+Sur les trois adresses de licence communiquées, une seule correspond actuellement
+à un compte Auth MapLov actif avec email confirmé ; ce compte est déjà autorisé
+par le mécanisme propriétaire. Deux adresses sont absentes des emails canoniques
+et des identités Auth, donc bloquées. La liste partagée existante et le propriétaire
+ne permettent aucun compte extérieur aux trois testeurs demandés. Une adresse
+manquante est déjà inscrite dans la liste ; la troisième en est absente et ne
+peut être ajoutée sans élargir aussi l'exception téléphonique, ce qui est interdit.
+Ces deux adresses ne sont donc pas présentées comme opérationnelles.
+
+La vérification finale confirme le seul compte actuellement éligible et l'absence
+de changement sur les autres secrets. Aucun compte créé ou email confirmé
+artificiellement, achat, migration, publication, modification Stripe/Apple/VIP
+ou commit/push automatique pendant cette configuration.
+
+## Activation autorisée de la maintenance en production
+
+Le script existant `supabase/maintenance/install_billing_jobs.sql` a installé le
+seul Cron `maplov-billing-maintenance` (ID 6), toutes les cinq minutes. Les quatre
+Cron préexistants sont préservés ; leurs identifiants, fréquences, commandes
+comparées par empreinte et états actifs correspondent au relevé avant opération.
+Les extensions Cron/Vault/pg_net et le worker pg_net actif ont été contrôlés.
+
+Les deux entrées Vault nécessaires ont été créées par HTTPS avec paramètres SQL
+liés ; la clé serveur actuelle reste en mémoire et dans Vault chiffré, sans être
+affichée ou enregistrée localement. L'empreinte et l'acceptation HTTP correspondent
+à la clé attendue par l'environnement Edge, différente de l'ancien JWT service_role.
+Seul le secret Edge `BILLING_MAINTENANCE_ENABLED=true` a été ajouté ; les deux
+interrupteurs d'achats Google restent absents et donc désactivés. Aucun code de
+fonction, migration, promotion VIP, réglage Stripe ou Apple n'a été modifié.
+
+Avant activation : zéro abonnement Platinum, zéro allocation mensuelle et zéro
+achat/notification Google connu. Aucun crédit ou retrait de droits n'était donc
+attendu. La politique d'expiration des lots reste inchangée (`expire`). Le seuil
+VIP reste 1 000.
+
+Première exécution planifiée confirmée le **28 novembre 2026 à 18 h 15 (Toronto)** :
+Cron run **15096** `succeeded`, requête pg_net **2903**, HTTP **200**, aucun timeout.
+Exécution métier `44dfb912-de36-4bf6-a0c8-ea6a02528bf3` terminée (`completed`) :
+Google `completed=0, failed=0` ; remboursements `pages=1, scanned=0, completed=0,
+failed=0` ; Platinum `checked=0, granted=0`. Le curseur de remboursement est
+enregistré, sans erreur ni page restante ; les soldes inclus restent à zéro.
+Les quatre autres tâches Cron sont toujours identiques et actives. Les rôles
+clients n'ont aucun accès à `vault.decrypted_secrets`, et la commande du Cron
+ne contient pas de clé en clair. Aucun blocage restant ou intervention manuelle
+nécessaire pour cette activation ; aucun commit/push automatique.
+
+Le diagnostic Google réussi (configuration, OAuth, 3/24/10) est une confirmation
+de l'administrateur ; il n'a pas été recommencé pendant cette opération.
 
 ## Déploiement autorisé et effectué
+
+Suite à la règle précisée pour le Jardin Secret, la migration
+`202611270008_default_secret_album.sql` est également appliquée. Chaque nouveau
+profil reçoit un album privé vide. Le rattrapage a créé neuf albums pour les neuf
+comptes non supprimés qui n'en avaient pas : zéro compte éligible sans album après
+application, onze albums au total et les trois photos historiques conservées.
+Les albums existants ne sont ni renommés ni remplacés. Les quotas restent
+inchangés et cet album compte dans le quota du compte. Aucune fonction Billing,
+promotion, donnée de paiement ou configuration de secret n'est modifiée.
+Validation locale : 226 assertions SQL de création et régression, sept tests
+Flutter Jardin Secret et analyse statique propre. Le cas sans album du test RLS
+historique cible désormais explicitement son album de fixture pour tenir compte
+du nouvel album automatique. Le libellé français et les dernières corrections du
+bouton vide attendent la publication du client par le commit de l'utilisateur.
 
 À la demande « applique tous les déploiements en attente », les migrations
 003, 004, 005, 006 et 007 ont été appliquées au projet existant

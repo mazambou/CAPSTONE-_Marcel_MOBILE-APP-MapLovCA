@@ -15,6 +15,10 @@ export interface GoogleBillingDependencies {
   authorizeTestUser?: (userId: string) => Promise<boolean>;
   testEmail?: (userId: string) => string | undefined;
   allowCommercialPurchases?: boolean;
+  observePurchase?: (
+    snapshot: GoogleSnapshot,
+    tokenHash: string,
+  ) => Promise<void>;
   now?: () => Date;
 }
 
@@ -121,6 +125,13 @@ export class GoogleBilling {
         token_hash_value: applied.tokenHash,
         completed: finalized,
       });
+    }
+    // Optional history enrichment is strictly after the existing durable grant
+    // and finalization. It cannot change whether the purchase succeeded.
+    if (this.deps.observePurchase) {
+      try {
+        await this.deps.observePurchase(snapshot, applied.tokenHash);
+      } catch (_) { /* no payment side effect */ }
     }
     return {
       verified: true,

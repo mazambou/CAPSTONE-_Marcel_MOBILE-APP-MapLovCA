@@ -1,6 +1,8 @@
 import { adminClient, googlePublisherRequest } from "./store_billing.ts";
 import { GoogleBilling } from "./google_play_processing.ts";
 import { authorizedBillingTestAccount } from "./billing_test_authorization.ts";
+import { googlePurchaseDetails } from "./google_play_purchase_details.ts";
+import type { GoogleSnapshot } from "./google_play_model.ts";
 
 export function billingRuntime() {
   const db = adminClient();
@@ -33,6 +35,18 @@ export function billingRuntime() {
       Deno.env.get("GOOGLE_PLAY_ALLOW_TEST_PURCHASES") === "true",
     allowCommercialPurchases:
       Deno.env.get("GOOGLE_PLAY_COMMERCIAL_PURCHASES_ENABLED") === "true",
+    observePurchase: async (snapshot: GoogleSnapshot, tokenHash: string) => {
+      const details = await googlePurchaseDetails(
+        snapshot,
+        googlePublisherRequest,
+      );
+      if (details) {
+        await rpc("record_google_play_purchase_details", {
+          token_hash_value: tokenHash,
+          details_value: details,
+        });
+      }
+    },
   };
   return {
     rpc,

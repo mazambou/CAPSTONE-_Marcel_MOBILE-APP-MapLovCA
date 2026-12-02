@@ -1,8 +1,9 @@
 part of '../../app.dart';
 
 class SecretGardenScreen extends StatefulWidget {
-  const SecretGardenScreen({super.key, this.owner});
+  const SecretGardenScreen({super.key, this.owner, this.albumsLoader});
   final UserProfile? owner;
+  final Future<List<GardenAlbumItem>> Function(String? ownerId)? albumsLoader;
 
   @override
   State<SecretGardenScreen> createState() => _SecretGardenScreenState();
@@ -16,8 +17,12 @@ class _SecretGardenScreenState extends State<SecretGardenScreen> {
   @override
   void initState() {
     super.initState();
-    albums = MapLovRepository.instance.gardenAlbums(ownerId: widget.owner?.id);
+    albums = _loadAlbums();
   }
+
+  Future<List<GardenAlbumItem>> _loadAlbums() =>
+      widget.albumsLoader?.call(widget.owner?.id) ??
+      MapLovRepository.instance.gardenAlbums(ownerId: widget.owner?.id);
 
   int? get seconds => switch (duration) {
     '5 min' => 300,
@@ -32,7 +37,7 @@ class _SecretGardenScreenState extends State<SecretGardenScreen> {
       (album.expiresAt == null || album.expiresAt!.isAfter(DateTime.now()));
 
   Future<void> _request(GardenAlbumItem album) async {
-    if (requesting.contains(album.id)) return;
+    if (album.photoCount <= 0 || requesting.contains(album.id)) return;
     if (!await _requireSubscriptionFeature(
       context,
       requirement: _SubscriptionRequirement.premiumPlus,
@@ -46,9 +51,7 @@ class _SecretGardenScreenState extends State<SecretGardenScreen> {
       await MapLovRepository.instance.requestGardenAccess(album.id, seconds);
       if (mounted) {
         setState(() {
-          albums = MapLovRepository.instance.gardenAlbums(
-            ownerId: widget.owner?.id,
-          );
+          albums = _loadAlbums();
         });
         ScaffoldMessenger.of(
           context,
@@ -107,9 +110,7 @@ class _SecretGardenScreenState extends State<SecretGardenScreen> {
           if (snapshot.hasError) {
             return TextButton.icon(
               onPressed: () => setState(() {
-                albums = MapLovRepository.instance.gardenAlbums(
-                  ownerId: widget.owner?.id,
-                );
+                albums = _loadAlbums();
               }),
               icon: const Icon(Icons.refresh),
               label: const Text('Unable to load private albums. Retry'),
@@ -117,7 +118,27 @@ class _SecretGardenScreenState extends State<SecretGardenScreen> {
           }
           final items = snapshot.data ?? const <GardenAlbumItem>[];
           if (items.isEmpty) {
-            return const Text('No private album is available.');
+            return Card(
+              key: const Key('empty_secret_garden'),
+              child: Padding(
+                padding: EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text('0 photos', key: Key('empty_garden_photo_count')),
+                    SizedBox(height: 8),
+                    Text('No private album is available.'),
+                    SizedBox(height: 12),
+                    FilledButton.icon(
+                      key: Key('request_empty_garden_access'),
+                      onPressed: null,
+                      icon: Icon(Icons.lock_open_outlined),
+                      label: Text('Request access'),
+                    ),
+                  ],
+                ),
+              ),
+            );
           }
           return Column(
             children: items.map((album) {
@@ -150,13 +171,15 @@ class _SecretGardenScreenState extends State<SecretGardenScreen> {
                             )
                           : null,
                     ),
-                    if (!hasAccess)
+                    if (!hasAccess ||
+                        (album.photoCount == 0 && widget.owner != null))
                       Padding(
                         padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
                         child: FilledButton.icon(
                           key: Key('request_album_access_${album.id}'),
                           onPressed:
-                              album.accessStatus == 'pending' ||
+                              album.photoCount <= 0 ||
+                                  album.accessStatus == 'pending' ||
                                   requesting.contains(album.id)
                               ? null
                               : () => _request(album),

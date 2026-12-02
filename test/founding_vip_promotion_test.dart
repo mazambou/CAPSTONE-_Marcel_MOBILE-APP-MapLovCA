@@ -48,7 +48,11 @@ void main() {
     expect(promotional.hasPaidSubscription, isFalse);
     expect(promotional.baseDisplayName, 'Standard');
 
-    const paidVip = SubscriptionInfo(tier: 'vip', baseTier: 'vip');
+    const paidVip = SubscriptionInfo(
+      tier: 'vip',
+      baseTier: 'vip',
+      provider: 'google',
+    );
     expect(paidVip.hasPaidSubscription, isTrue);
     expect(paidVip.baseDisplayName, 'VIP');
   });

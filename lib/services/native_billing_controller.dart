@@ -163,6 +163,7 @@ class NativeBillingController extends ChangeNotifier {
   bool finalizationPending = false;
   String? error;
   String? lastVerifiedProductId;
+  Map<String, dynamic>? lastVerifiedResult;
   int verificationRevision = 0;
   bool get purchasing => _launching || _waiting || _retrying || _processing;
 
@@ -360,6 +361,7 @@ class NativeBillingController extends ChangeNotifier {
     _launching = true;
     error = null;
     lastVerifiedProductId = null;
+    lastVerifiedResult = null;
     finalizationPending = false;
     purchasePending = false;
     _notify();
@@ -385,6 +387,7 @@ class NativeBillingController extends ChangeNotifier {
     for (final purchase in updates) {
       if (purchase.status == PurchaseStatus.pending) {
         lastVerifiedProductId = null;
+        lastVerifiedResult = null;
         purchasePending = true;
         _waiting = true;
         _notify();
@@ -395,6 +398,7 @@ class NativeBillingController extends ChangeNotifier {
       if (purchase.status == PurchaseStatus.error ||
           purchase.status == PurchaseStatus.canceled) {
         lastVerifiedProductId = null;
+        lastVerifiedResult = null;
         error = purchase.status == PurchaseStatus.canceled
             ? 'Purchase cancelled.'
             : 'The store could not complete this purchase.';
@@ -452,10 +456,12 @@ class NativeBillingController extends ChangeNotifier {
     finalizationPending = result['finalizationPending'] == true;
     if (result['entitled'] == true) {
       lastVerifiedProductId = receipt['productId'] as String;
+      lastVerifiedResult = Map<String, dynamic>.unmodifiable(result);
       verificationRevision++;
       error = null;
     } else {
       lastVerifiedProductId = null;
+      lastVerifiedResult = null;
       error = 'This purchase does not currently grant benefits.';
     }
     // Google finalization belongs exclusively to the backend. In particular,
@@ -493,6 +499,7 @@ class NativeBillingController extends ChangeNotifier {
   Future<void> restore() async {
     error = null;
     lastVerifiedProductId = null;
+    lastVerifiedResult = null;
     try {
       await gateway.restore();
       await retryPending();

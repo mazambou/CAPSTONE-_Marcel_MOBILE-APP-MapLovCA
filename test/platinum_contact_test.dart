@@ -46,7 +46,11 @@ void main() {
   test(
     'Platinum is represented correctly without changing old tier labels',
     () {
-      const info = SubscriptionInfo(tier: 'platinum', baseTier: 'platinum');
+      const info = SubscriptionInfo(
+        tier: 'platinum',
+        baseTier: 'platinum',
+        provider: 'google',
+      );
       expect(info.isPlatinum, isTrue);
       expect(info.isVip, isTrue);
       expect(info.isPremium, isTrue);

@@ -134,7 +134,7 @@ where blocker_id = '00000000-0000-4000-8000-0000000000a1'
 select is(
   (select count(*)::integer from public.garden_album_summaries(
     '00000000-0000-4000-8000-0000000000b2'
-  )),
+  ) where id = '00000000-0000-4000-8000-0000000000c3'),
   1,
   'album metadata is visible before requesting access'
 );

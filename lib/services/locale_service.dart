@@ -823,6 +823,7 @@ class MapLovLocalizations {
     'Publish': 'Publier',
     'Private albums': 'Albums privés',
     'Request access': 'Demander l’accès',
+    'Secret album': 'Album secret',
     'Granted duration': 'Durée accordée',
     'Requested duration': 'Durée demandée',
     'Unable to load private albums. Retry':

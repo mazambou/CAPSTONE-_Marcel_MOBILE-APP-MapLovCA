@@ -274,10 +274,10 @@ class _AdminSubscriptionsScreenState extends State<AdminSubscriptionsScreen> {
           child: ListTile(
             leading: const Icon(Icons.workspace_premium_outlined),
             title: Text(
-              '${(item['tier'] ?? 'free').toString().toUpperCase()} • ${item['status']}',
+              '${(item['tier'] ?? 'free').toString().toUpperCase()} • ${billingStatus(item['status']?.toString(), Localizations.localeOf(context).languageCode == 'fr')}',
             ),
             subtitle: Text(
-              '${item['provider']} • user ${_adminShortId(item['user_id'])}\n'
+              '${_adminSubscriptionOrigin(item, Localizations.localeOf(context).languageCode == 'fr')} • ${_adminShortId(item['user_id'])}\n'
               'Ends ${_adminDate(item['current_period_end'])}',
             ),
             isThreeLine: true,
@@ -303,6 +303,29 @@ class _AdminSubscriptionsScreenState extends State<AdminSubscriptionsScreen> {
   );
 }
 
+String _adminSubscriptionOrigin(Map<String, dynamic> item, bool french) {
+  final origin = subscriptionOrigin(
+    provider: item['provider'] as String?,
+    tier: item['tier'] as String? ?? 'free',
+    metadata: {
+      'purpose': item['source_purpose'],
+      'source': item['source_type'],
+      'promotion_key': item['promotion_key'],
+    },
+  );
+  return switch (origin) {
+    SubscriptionOrigin.welcomeOffer =>
+      french ? 'Offre de bienvenue' : 'Welcome offer',
+    SubscriptionOrigin.administrative =>
+      french ? 'Attribution administrative' : 'Administrative grant',
+    SubscriptionOrigin.paid => billingProvider(
+      item['provider'] as String?,
+      french,
+    ),
+    _ => french ? 'Offre gratuite' : 'Free plan',
+  };
+}
+
 class AdminPaymentsScreen extends StatelessWidget {
   const AdminPaymentsScreen({super.key});
 
@@ -310,29 +333,164 @@ class AdminPaymentsScreen extends StatelessWidget {
   Widget build(BuildContext context) => _AppPage(
     title: 'Payments',
     children: [
-      const Text('Server-validated Apple and Google transaction history.'),
+      Text(
+        Localizations.localeOf(context).languageCode == 'fr'
+            ? 'Transactions vérifiées et attributions d’abonnement.'
+            : 'Verified transactions and membership grants.',
+      ),
       const _BillingMaintenancePanel(),
       _AdminFutureList(
         future: MapLovRepository.instance.adminPayments(),
         empty: 'No payment transactions.',
-        builder: (item) {
-          final amount = item['amount_minor'] as num?;
-          final amountText = amount == null
-              ? 'Amount unavailable'
-              : '${(amount / 100).toStringAsFixed(2)} ${item['currency_code'] ?? ''}';
-          return Card(
-            child: ListTile(
-              leading: const Icon(Icons.receipt_long_outlined),
-              title: Text('${item['event_type']} • ${item['status']}'),
-              subtitle: Text(
-                '${item['provider']} • $amountText • ${_adminDate(item['created_at'])}',
-              ),
-            ),
-          );
-        },
+        builder: (item) => BillingTransactionCard(transaction: item),
       ),
     ],
   );
+}
+
+class BillingTransactionCard extends StatelessWidget {
+  const BillingTransactionCard({super.key, required this.transaction});
+  final Map<String, dynamic> transaction;
+  @override
+  Widget build(BuildContext context) {
+    final item = transaction;
+    final locale = Localizations.localeOf(context);
+    final fr = locale.languageCode == 'fr';
+    final grant = item['kind'] == 'membership_grant';
+    final welcome = item['origin'] == 'welcome_offer';
+    final test = item['environment'] == 'sandbox';
+    final google = item['provider'] == 'google';
+    final product = BillingProductPresentation(
+      item['product_id']?.toString() ?? '',
+      tier: item['tier']?.toString(),
+    );
+    final amount = verifiedBillingAmount(item, locale.toLanguageTag());
+    final date = DateTime.tryParse(
+      '${item['purchased_at'] ?? item['created_at'] ?? ''}',
+    );
+    final expiry = DateTime.tryParse('${item['expires_at'] ?? ''}');
+    final finalized =
+        item['finalized_at'] != null && item['needs_finalization'] == 'none';
+    String state(String? value, String positive) => value == positive
+        ? (fr ? 'Vérifiée' : 'Verified')
+        : value == null
+        ? (finalized
+              ? (fr
+                    ? 'Finalisation enregistrée côté serveur'
+                    : 'Finalization recorded by server')
+              : (fr ? 'Non vérifiée' : 'Not verified'))
+        : (fr ? 'En attente' : 'Pending');
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  grant
+                      ? Icons.workspace_premium_outlined
+                      : Icons.receipt_long_outlined,
+                  color: AppColors.coral,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    '${product.offerLabel(fr)}${welcome ? (fr ? ' — Offre de bienvenue' : ' — Welcome offer') : ''}',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 17,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (test)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Chip(
+                  label: Text(
+                    fr ? 'Sandbox — Achat de test' : 'Sandbox — Test purchase',
+                  ),
+                ),
+              )
+            else if (item['environment'] == 'production')
+              const Text('Production'),
+            if (grant)
+              Text(
+                welcome
+                    ? (fr
+                          ? 'Promotion des 1 000 premiers comptes valides · 3 mois gratuits'
+                          : 'First 1,000 valid accounts promotion · 3 months free')
+                    : (fr
+                          ? 'Attribution administrative'
+                          : 'Administrative grant'),
+              ),
+            Text(
+              grant
+                  ? (welcome
+                        ? (fr ? 'Prix : Gratuit' : 'Price: Free')
+                        : (fr
+                              ? 'Sans transaction de paiement'
+                              : 'No payment transaction'))
+                  : '${fr ? 'Montant' : 'Amount'} : ${amount ?? (google ? (fr ? 'Non vérifié auprès de Google Play' : 'Not verified with Google Play') : (fr ? 'Non fourni par le fournisseur' : 'Not provided by the provider'))}',
+            ),
+            if (item['quantity'] != null)
+              Text('${fr ? 'Quantité' : 'Quantity'} : ${item['quantity']}'),
+            if (item['granted_units'] != null &&
+                product.kind == BillingProductKind.superLikes)
+              Text('${item['granted_units']} Super Likes'),
+            if (item['order_id'] != null)
+              SelectableText(
+                '${fr ? 'Commande' : 'Order'} : ${item['order_id']}',
+              ),
+            if (date != null)
+              Text(
+                '${fr ? 'Date' : 'Date'} : ${DateFormat.yMMMd(locale.toLanguageTag()).add_Hm().format(date.toLocal())}',
+              ),
+            if (expiry != null)
+              Text(
+                '${fr ? 'Expire le' : 'Expires on'} ${DateFormat.yMMMd(locale.toLanguageTag()).add_Hm().format(expiry.toLocal())}',
+              ),
+            Text(
+              '${fr ? 'Fournisseur' : 'Provider'} : ${billingProvider(item['provider']?.toString(), fr)}',
+            ),
+            Text(
+              '${fr ? 'Statut' : 'Status'} : ${billingStatus(item['status']?.toString(), fr)}',
+            ),
+            if (google) ...[
+              Text(
+                '${fr ? 'Confirmation' : 'Acknowledgement'} : ${state(item['acknowledgement_state'] as String?, 'ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED')}',
+              ),
+              if (product.kind != BillingProductKind.subscription)
+                Text(
+                  '${fr ? 'Consommation' : 'Consumption'} : ${state(item['consumption_state'] as String?, 'CONSUMPTION_STATE_CONSUMED')}',
+                ),
+              Text(
+                '${fr ? 'Remboursement' : 'Refund'} : ${item['refunded_quantity'] == null
+                    ? (fr ? 'Non vérifié' : 'Not verified')
+                    : item['refunded_quantity'] == 0
+                    ? (fr ? 'Aucun enregistré' : 'None recorded')
+                    : '${item['refunded_quantity']} ${fr ? 'unité(s)' : 'unit(s)'}'}',
+              ),
+            ],
+            if (item['revenue_eligible'] != true)
+              Text(
+                test || grant
+                    ? (fr
+                          ? 'Hors chiffre d’affaires réel'
+                          : 'Excluded from real revenue')
+                    : (fr
+                          ? 'Montant à vérifier avant comptabilisation'
+                          : 'Amount must be verified before revenue reporting'),
+                style: const TextStyle(color: AppColors.grayText),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _BillingMaintenancePanel extends StatefulWidget {

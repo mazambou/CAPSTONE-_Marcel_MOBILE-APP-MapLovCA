@@ -900,6 +900,81 @@ void main() {
     expect(find.text('Upgrade'), findsOneWidget);
   });
 
+  const emptyGardenOwner = UserProfile(
+    id: 'garden-owner',
+    name: 'Garden owner',
+    age: 30,
+    city: 'Toronto',
+    compatibilityScore: 80,
+    imagePath: 'assets/profile/profile_user_placeholder.png',
+    photoDisplayStyle: PhotoDisplayStyle.social,
+  );
+  testWidgets(
+    'Secret Garden without albums shows zero photos and a disabled request button',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SecretGardenScreen(
+            owner: emptyGardenOwner,
+            albumsLoader: (_) async => [],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('0 photos'), findsOneWidget);
+      expect(find.text('Request access'), findsOneWidget);
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.byKey(const Key('request_empty_garden_access')),
+            )
+            .onPressed,
+        isNull,
+      );
+    },
+  );
+
+  for (final count in [0, 3]) {
+    testWidgets(
+      'Secret Garden album with $count photos has the correct request button state',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: SecretGardenScreen(
+              owner: emptyGardenOwner,
+              albumsLoader: (_) async => [
+                GardenAlbumItem(
+                  id: 'test-album',
+                  ownerId: emptyGardenOwner.id,
+                  title: 'Private moments',
+                  photoCount: count,
+                ),
+              ],
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('$count private photos'), findsOneWidget);
+        final button = tester.widget<FilledButton>(
+          find.byKey(const Key('request_album_access_test-album')),
+        );
+        expect(button.onPressed, count == 0 ? isNull : isNotNull);
+        if (count == 0) {
+          await tester.ensureVisible(
+            find.byKey(const Key('request_album_access_test-album')),
+          );
+          await tester.tap(
+            find.byKey(const Key('request_album_access_test-album')),
+            // A disabled button deliberately has no hit-test target.
+            warnIfMissed: false,
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('Premium Plus required'), findsNothing);
+        }
+      },
+    );
+  }
+
   testWidgets('Secret Garden owner can choose a shorter granted duration', (
     tester,
   ) async {

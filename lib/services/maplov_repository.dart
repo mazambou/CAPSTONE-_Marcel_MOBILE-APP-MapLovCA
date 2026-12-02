@@ -10,6 +10,7 @@ import '../data/mock_data.dart';
 import '../models/user_profile.dart';
 import '../models/platinum_contact.dart';
 import 'auth_service.dart';
+import 'billing_presentation.dart';
 
 class FaceVerificationException implements Exception {
   const FaceVerificationException(
@@ -439,6 +440,7 @@ class SubscriptionInfo {
     this.promotionActive = false,
     this.promotionMemberCount = 0,
     this.promotionThreshold = 1000,
+    this.sourceMetadata = const {},
   });
   final String tier;
   final String baseTier;
@@ -451,16 +453,24 @@ class SubscriptionInfo {
   final bool promotionActive;
   final int promotionMemberCount;
   final int promotionThreshold;
+  final Map<String, dynamic> sourceMetadata;
+  SubscriptionOrigin get origin => subscriptionOrigin(
+    provider: provider,
+    tier: baseTier,
+    promotional: isPromotionalVip,
+    metadata: sourceMetadata,
+  );
 
   bool get isPlatinum => tier == 'platinum';
   bool get isPremium => tier == 'plus' || isVip;
   bool get isVip => tier == 'elite' || tier == 'vip' || isPlatinum;
   bool get isElite => isVip;
   bool get hasPaidSubscription =>
-      baseTier == 'plus' ||
-      baseTier == 'elite' ||
-      baseTier == 'vip' ||
-      baseTier == 'platinum';
+      origin == SubscriptionOrigin.paid &&
+      (baseTier == 'plus' ||
+          baseTier == 'elite' ||
+          baseTier == 'vip' ||
+          baseTier == 'platinum');
   String get baseDisplayName => baseTier == 'platinum'
       ? 'Platinum'
       : baseTier == 'elite' || baseTier == 'vip'
@@ -4131,7 +4141,8 @@ class MapLovRepository {
           .from('subscriptions')
           .select(
             'id, user_id, tier, provider, status, is_current, '
-            'current_period_end, auto_renew_enabled, created_at',
+            'current_period_end, auto_renew_enabled, created_at, '
+            'source_purpose:receipt_metadata->>purpose, source_type:receipt_metadata->>source, promotion_key:receipt_metadata->>promotion_key',
           )
           .order('created_at', ascending: false)
           .limit(300),
@@ -4140,12 +4151,20 @@ class MapLovRepository {
 
   Future<List<Map<String, dynamic>>> adminPayments() async {
     if (!isLive) return [];
+    try {
+      final rows = await _client!.rpc('admin_billing_transactions');
+      return List<Map<String, dynamic>>.from(
+        (rows as List).map((r) => Map<String, dynamic>.from(r as Map)),
+      );
+    } on PostgrestException catch (error) {
+      if (!const {'PGRST202', '42883'}.contains(error.code)) rethrow;
+    }
     return List<Map<String, dynamic>>.from(
       await _client!
           .from('payment_transactions')
           .select(
             'id, user_id, provider, product_id, tier, event_type, status, '
-            'amount_minor, currency_code, created_at',
+            'amount_minor, currency_code, environment, created_at, order_id:provider_transaction_id',
           )
           .order('created_at', ascending: false)
           .limit(300),
@@ -4632,6 +4651,59 @@ class MapLovRepository {
       promotionActive: promotionActive,
       promotionMemberCount: promotionMemberCount,
       promotionThreshold: promotionThreshold,
+      sourceMetadata: Map<String, dynamic>.from(
+        current?['receipt_metadata'] as Map? ?? const {},
+      ),
+    );
+  }
+
+  Future<BillingPurchaseSummary> purchaseSummary(
+    String productId,
+    Map<String, dynamic>? verified,
+  ) async {
+    final description = BillingProductPresentation(productId);
+    Map<String, dynamic>? purchase;
+    Map<String, dynamic>? membership;
+    if (isLive && verified?['purchaseId'] is String) {
+      purchase = await _client!
+          .from('one_time_purchases')
+          .select('product_id,quantity,duration_seconds,starts_at,expires_at')
+          .eq('id', verified!['purchaseId'])
+          .eq('user_id', currentUserId!)
+          .maybeSingle();
+    }
+    if (isLive && verified?['subscriptionId'] is String) {
+      membership = await _client!
+          .from('subscriptions')
+          .select('product_id,tier,current_period_start,current_period_end')
+          .eq('id', verified!['subscriptionId'])
+          .eq('user_id', currentUserId!)
+          .maybeSingle();
+    }
+    int? balance;
+    if (isLive && description.kind == BillingProductKind.superLikes) {
+      final row = await _client!
+          .from('user_consumable_balances')
+          .select('super_likes_balance')
+          .eq('user_id', currentUserId!)
+          .maybeSingle();
+      balance = (row?['super_likes_balance'] as num?)?.toInt();
+    }
+    return BillingPurchaseSummary(
+      productId:
+          purchase?['product_id'] as String? ??
+          membership?['product_id'] as String? ??
+          productId,
+      tier: membership?['tier'] as String?,
+      grantedUnits: (purchase?['quantity'] as num?)?.toInt(),
+      durationSeconds: (purchase?['duration_seconds'] as num?)?.toInt(),
+      balance: balance,
+      startsAt: DateTime.tryParse(
+        '${purchase?['starts_at'] ?? membership?['current_period_start'] ?? ''}',
+      ),
+      expiresAt: DateTime.tryParse(
+        '${purchase?['expires_at'] ?? membership?['current_period_end'] ?? ''}',
+      ),
     );
   }
 

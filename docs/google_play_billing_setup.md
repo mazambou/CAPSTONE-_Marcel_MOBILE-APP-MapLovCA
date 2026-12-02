@@ -7,7 +7,174 @@ commercialisation ni opération de production n'est autorisée par ce document.
 Voir le [rapport de validation](../MAPLOV_GOOGLE_PLAY_BILLING_IMPLEMENTATION_REPORT.md).
 Stripe conserve son catalogue et ses interrupteurs existants.
 
+## Corrections après le premier achat sandbox — 2 décembre 2026
+
+**État après autorisation de déploiement :** la migration de preuves et les six
+fonctions partageant le runtime sont maintenant livrées sur
+`heqkgexzlhdnmrkuikle`. Le dry-run final ne trouve plus de migration en attente.
+Les secrets, réglages JWT, droits, soldes, promotions et cinq Cron sont inchangés.
+La maintenance automatique de 07:15 à Toronto est terminée avec HTTP 200 sans
+erreur. Aucun achat n'était à reprendre : les preuves financières historiques
+restent absentes tant qu'une relecture fournisseur n'a pas eu lieu. Le client
+Flutter n'a pas encore été livré ; aucun APK/AAB, commit/push ou déploiement
+Cloudflare n'a été réalisé. Les commandes ci-dessous restent une trace du
+parcours de livraison, et ne sont pas à relancer pour ces versions déjà actives.
+
+La correction initiale décrite ci-dessous a été préparée **localement uniquement**,
+avant l'autorisation de déploiement mentionnée ci-dessus. La configuration sandbox
+existante reste inchangée ; aucun secret, activation commerciale, APK ou AAB
+n'a été modifié ou exécuté pendant cette correction et sa livraison serveur.
+
+### Résultat de l'audit
+
+L'achat `super_likes_30` est enregistré en sandbox avec une transaction unique,
+une seule allocation de 30 crédits et un solde final de 34. RTDN est traité sans
+erreur. La finalisation est terminée dans le registre serveur ; les deux tentatives
+n'ont pas doublé les crédits. Une lecture fraîche de Google après consommation
+reste à faire : le snapshot initial n'est pas une preuve de cet état final.
+Le montant actuel est absent et n'a pas été remplacé par un prix catalogue.
+
+Le VIP n'a pas changé : expiration le 18 décembre 2026 à 10:53:32 à Toronto.
+La provenance réelle `temporary_feature_test` est administrative, sans flag de
+promotion retourné par le RPC. Ne pas lui attribuer artificiellement l'étiquette
+« offre de bienvenue ». Pour un vrai bénéficiaire identifié par le RPC ou une
+provenance promotionnelle explicite, l'interface affiche l'offre des 1 000 premiers
+comptes, la gratuité et la date réelle disponible. Ne jamais fabriquer une date
+de trois mois à partir de la date d'affichage.
+
+### Migration et fonctions à livrer ultérieurement
+
+Nouvelle migration : `202612010001_billing_display_evidence.sql`.
+Elle crée une table privée de preuves de lecture Google, un RPC d'écriture réservé
+au service et un RPC de consultation réservé aux administrateurs complets actifs.
+Elle ne migre ni ne réécrit les droits, les crédits, les promotions ou les dates.
+Les migrations historiques restent intactes.
+
+Après revue et autorisation de livraison, contrôler la liste et le dry-run avant
+d'appliquer cette migration, puis redéployer ces cinq consommateurs du runtime :
+
+```sh
+supabase migration list --linked
+supabase db push --linked --dry-run
+supabase db push --linked
+supabase functions deploy verify-store-purchase --project-ref heqkgexzlhdnmrkuikle
+supabase functions deploy google-play-rtdn --project-ref heqkgexzlhdnmrkuikle
+supabase functions deploy store-subscription-events --project-ref heqkgexzlhdnmrkuikle
+supabase functions deploy google-play-reconcile --project-ref heqkgexzlhdnmrkuikle
+supabase functions deploy billing-maintenance --project-ref heqkgexzlhdnmrkuikle
+```
+
+Ces commandes n'avaient pas été exécutées lors de la phase de correction locale ;
+leur résultat de livraison ultérieure est consigné en tête de cette section.
+Préserver les réglages
+JWT existants de chaque fonction et l'autorisation serveur sandbox ; ne pas activer
+les achats commerciaux. La nouvelle version Flutter devra être livrée séparément.
+Le client reste compatible avec l'ancien historique si le nouveau RPC manque,
+sans inventer de preuve financière ou d'état Google.
+
+### Contrôle des preuves après livraison
+
+Le complément effectue uniquement des GET fournisseur, après l'attribution durable
+et la finalisation déjà existantes : état de consommation/confirmation puis
+[orders.get](https://developers.google.com/android-publisher/api-ref/rest/v3/orders/get).
+Une commande incohérente avec le jeton, le produit, le plan ou la quantité est
+rejetée pour l'affichage financier. Une erreur de lecture ne fait pas échouer le
+paiement et ne réattribue pas ses avantages.
+
+Si Google refuse cette lecture (403) ou ne renvoie pas de total vérifiable,
+conserver « Montant non vérifié auprès de Google Play » ; contrôler manuellement
+les droits de lecture du compte de service existant, sans exposer sa clé.
+Une réconciliation ultérieure réutilise le même enrichissement pour les achats
+déjà connus. Aucune recopie de prix depuis Flutter ou le catalogue n'est admise.
+
+L'administrateur distingue Sandbox/Production, origine, quantité, commande,
+statut, remboursement et états fournisseur. Les achats sandbox et droits gratuits
+sont exclus des transactions admissibles au chiffre d'affaires réel. Les totaux
+vérifiés sont stockés séparément et ne remplissent pas les anciennes colonnes de
+montants sandbox. `revenue_eligible` est un filtre d'admissibilité, pas un calcul de
+revenu net après taxes et remboursements partiels.
+
+En recette, vérifier le message produit et le solde courant, l'absence de contrôle
+d'annulation sur un droit manuel/promotionnel, puis la conservation de ces
+contrôles sur un abonnement payant Google, Stripe ou Apple. Les tests SQL sont
+exécutés sur une base locale, avec rollback des données de test ; jamais sur la
+production. Résultats : 62 tests Flutter, 83 tests TypeScript, 205 assertions SQL et 11 endpoints
+validés par Deno. L'analyse Flutter ne signale aucun problème.
+
+## Sandbox — configuration actuelle limitée
+
+Après la demande d'activation pour trois testeurs de licence, seul
+`GOOGLE_PLAY_ALLOW_TEST_PURCHASES=true` a été ajouté. Les achats commerciaux
+restent désactivés et la maintenance reste active. Le contrôle Auth a trouvé
+un seul compte correspondant, actif, non banni, non supprimé et avec email confirmé.
+Deux adresses demandées ne correspondent actuellement à aucun email canonique
+ni identité Auth ; elles ne bénéficient donc d'aucun accès effectif.
+
+La configuration serveur existante autorise le compte propriétaire et une
+adresse supplémentaire, tous deux inclus dans la demande. L'exclusivité a été
+vérifiée par correspondance des empreintes, sans révéler les valeurs secrètes.
+Les trois paramètres partagés de téléphonie sont strictement inchangés :
+`MAPLOV_TEST_OWNER_USER_ID`, `MAPLOV_TEST_ALLOWED_EMAILS`, `MAPLOV_SHARED_TEST_PHONE`.
+La troisième adresse n'est pas dans la liste partagée actuelle ; l'y ajouter
+élargirait aussi les autorisations téléphoniques, ce qui n'est pas autorisé.
+Son activation reste bloquée dans le périmètre de configuration existant.
+Ne pas utiliser un email de contact ou des métadonnées utilisateur comme preuve
+d'identité, ni créer ou confirmer automatiquement les deux comptes manquants.
+
+Aucun développement, déploiement, migration ou achat effectué pour cette
+configuration. Les fonctions continuent d'imposer les contrôles d'identité,
+d'email confirmé, de profil actif et de propriété du reçu déjà implémentés.
+Les anciennes mentions de sandbox désactivé ci-dessous décrivent l'état
+antérieur à cette activation limitée.
+
+## Maintenance de production — état actuel
+
+Après autorisation explicite, `maplov-billing-maintenance` est installé dans
+`heqkgexzlhdnmrkuikle`, identifiant Cron **6**, fréquence `*/5 * * * *`.
+Le script existant `supabase/maintenance/install_billing_jobs.sql` a été exécuté
+sans modification, avec `maplov.authorize_billing_schedule='yes'`. Les quatre
+Cron existants ont conservé leurs identifiants, fréquences, commandes et état actif.
+Cron, Vault et le worker `pg_net` 0.20.3 ont été vérifiés avant installation.
+
+Les deux entrées Vault manquantes ont été créées :
+`maplov_billing_maintenance_url` et `maplov_billing_service_role`. La clé serveur
+déjà utilisée par l'environnement Edge a été transmise en mémoire par HTTPS et
+paramètres SQL liés, puis comparée par empreinte sans être affichée ou enregistrée
+sur disque. Il s'agit de la clé serveur actuelle, pas de l'ancien JWT `service_role`.
+Les autres clés et le secret Vault de suppression de compte n'ont pas été modifiés.
+
+Seul `BILLING_MAINTENANCE_ENABLED=true` a été ajouté aux secrets Edge.
+`GOOGLE_PLAY_ALLOW_TEST_PURCHASES` et
+`GOOGLE_PLAY_COMMERCIAL_PURCHASES_ENABLED` restent absents, donc faux par défaut.
+Le contrôle avant activation comptait zéro abonnement Platinum, zéro lot mensuel,
+zéro achat Google connu et zéro notification à reprendre : aucun droit existant
+ne devait être crédité ou expiré à la première exécution. La politique reste `expire`.
+Les sondes authentifiées ont vérifié le refus 409 avant activation, puis le refus
+400 d'une tâche volontairement invalide après activation, sans exécution métier.
+
+Première exécution réelle vérifiée le **28 novembre 2026 à 18 h 15 (Toronto)** :
+Cron `succeeded` (run 15096), requête pg_net 2903, HTTP **200**, sans timeout.
+Le traitement métier `44dfb912-de36-4bf6-a0c8-ea6a02528bf3` est `completed` :
+Google 0 reprise / 0 échec ; remboursements 1 page lue, 0 événement, 0 échec ;
+Platinum 0 compte vérifié / 0 lot attribué, conformément au précontrôle.
+Le curseur de remboursement et la date de succès ont été enregistrés, sans
+page restante ni code d'erreur. Les quatre autres Cron restent inchangés et actifs.
+Vault est inaccessible aux rôles `anon` et `authenticated`, et la commande Cron
+ne contient aucune clé en clair. Aucun blocage ni intervention manuelle restante
+pour cette mise en service. Aucun achat réel, migration, redéploiement de code ou
+changement des promotions, de Stripe ou d'Apple n'a été effectué.
+
+Le diagnostic Google configuration/OAuth/catalogue a été confirmé par l'administrateur avec
+3 abonnements, 24 base plans et 10 produits ponctuels ; il n'a pas été redéveloppé.
+Les sections de préparation ci-dessous conservent leur contexte historique ; cet
+état actuel remplace leurs anciennes mentions de maintenance désactivée.
+
 ## État après déploiement autorisé
+
+La migration 008 du Jardin Secret est également appliquée : album privé vide à
+la création d'un compte et rattrapage des comptes non supprimés sans album. Neuf
+albums ont été ajoutés, sans remplacer les albums ou photos existants. Cet album
+utilise le quota ordinaire du compte ; aucun quota ou avantage Billing n'est changé.
 
 Les migrations 003 à 007 et les sept fonctions Billing listées dans ce guide
 ont été appliquées à `heqkgexzlhdnmrkuikle` le 27 novembre 2026, après contrôle
@@ -16,16 +183,14 @@ des données et sauvegarde du schéma et des fonctions remplacées. 001 et 002
 sans donner accès aux photos. Les commandes de préparation ci-dessous servent
 désormais de procédure de référence, pas de liste de travaux encore en attente.
 
-Les trois interrupteurs `GOOGLE_PLAY_ALLOW_TEST_PURCHASES`,
-`GOOGLE_PLAY_COMMERCIAL_PURCHASES_ENABLED` et `BILLING_MAINTENANCE_ENABLED`
-sont absents et restent désactivés par défaut. Aucun secret modifié, Cron installé,
-achat effectué, commit/push ou publication Play. Les contrôles SQL distants
+Les deux interrupteurs d'achat restent désactivés ; la maintenance a été activée
+ultérieurement comme décrit ci-dessus. Aucun achat, commit/push ou publication
+Play. Les contrôles SQL distants
 confirment les permissions protégées et le seuil VIP inchangé à 1 000.
 
 Prochaines étapes : publication du client par le commit Cloudflare de
-l'utilisateur, diagnostic Google depuis Paiements avec une session administrateur,
-puis configuration et recette sandbox après autorisation explicite. Le déploiement
-des fonctions ne valide pas encore OAuth ni les permissions du catalogue Google.
+l'utilisateur, puis configuration et recette sandbox après autorisation explicite.
+Le diagnostic configuration/OAuth/catalogue a depuis été confirmé par l'administrateur.
 La vérification JWT de passerelle de `verify-store-purchase` est restée activée ;
 ne pas la désactiver pour rejouer un exemple historique de commande.
 

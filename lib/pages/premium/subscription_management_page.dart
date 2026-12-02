@@ -1,7 +1,8 @@
 part of '../../app.dart';
 
 class SubscriptionManagementScreen extends StatefulWidget {
-  const SubscriptionManagementScreen({super.key});
+  const SubscriptionManagementScreen({super.key, this.subscriptionLoader});
+  final Future<SubscriptionInfo> Function()? subscriptionLoader;
 
   @override
   State<SubscriptionManagementScreen> createState() =>
@@ -25,7 +26,9 @@ class _SubscriptionManagementScreenState
   int _lastVerifiedRevision = 0;
 
   void _reload() {
-    subscription = MapLovRepository.instance.subscriptionInfo();
+    subscription =
+        widget.subscriptionLoader?.call() ??
+        MapLovRepository.instance.subscriptionInfo();
     purchases = MapLovRepository.instance.oneTimePurchases();
     entitlements = MapLovRepository.instance.activePaymentEntitlements();
     superLikes = MapLovRepository.instance.superLikesBalance();
@@ -126,17 +129,24 @@ class _SubscriptionManagementScreenState
   }
 
   String _remaining(dynamic value) {
+    final fr = Localizations.localeOf(context).languageCode == 'fr';
     final end = DateTime.tryParse(value?.toString() ?? '');
-    if (end == null) return 'Échéance indisponible';
+    if (end == null) return fr ? 'Échéance indisponible' : 'Expiry unavailable';
     final duration = end.difference(DateTime.now());
-    if (duration.isNegative) return 'Expiré';
+    if (duration.isNegative) return fr ? 'Expiré' : 'Expired';
     if (duration.inDays > 0) {
-      return 'Encore ${duration.inDays} jour${duration.inDays == 1 ? '' : 's'}';
+      return fr
+          ? 'Encore ${duration.inDays} jour${duration.inDays == 1 ? '' : 's'}'
+          : '${duration.inDays} day${duration.inDays == 1 ? '' : 's'} remaining';
     }
     if (duration.inHours > 0) {
-      return 'Encore ${duration.inHours} h ${duration.inMinutes.remainder(60)} min';
+      return fr
+          ? 'Encore ${duration.inHours} h ${duration.inMinutes.remainder(60)} min'
+          : '${duration.inHours} h ${duration.inMinutes.remainder(60)} min remaining';
     }
-    return 'Encore ${duration.inMinutes.clamp(0, 59)} min';
+    return fr
+        ? 'Encore ${duration.inMinutes.clamp(0, 59)} min'
+        : '${duration.inMinutes.clamp(0, 59)} min remaining';
   }
 
   Future<void> _manageCurrent(SubscriptionInfo info) async {
@@ -157,51 +167,9 @@ class _SubscriptionManagementScreenState
         future: subscription,
         builder: (context, snapshot) {
           final info = snapshot.data ?? const SubscriptionInfo();
-          return Card(
-            color: AppColors.palePink,
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Mon abonnement',
-                    style: TextStyle(color: AppColors.grayText),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'MapLov ${info.displayName}',
-                    style: const TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  Text(
-                    info.isPromotionalVip
-                        ? 'Actif sur votre compte'
-                        : info.renewsAt == null
-                        ? 'Aucune date d’échéance'
-                        : info.autoRenewEnabled
-                        ? 'Renouvellement le ${DateFormat.yMMMd().format(info.renewsAt!)}'
-                        : 'Expire le ${DateFormat.yMMMd().format(info.renewsAt!)}',
-                  ),
-                  if (!info.isPromotionalVip || info.hasPaidSubscription) ...[
-                    Text('Paiement : ${info.provider ?? 'Boutique mobile'}'),
-                    Text(
-                      'Renouvellement : ${info.autoRenewEnabled ? 'Activé' : 'Désactivé'}',
-                    ),
-                  ],
-                  if (info.hasPaidSubscription) ...[
-                    const SizedBox(height: 12),
-                    FilledButton.icon(
-                      onPressed: () => _manageCurrent(info),
-                      icon: const Icon(Icons.settings_outlined),
-                      label: const Text('Gérer'),
-                    ),
-                  ],
-                ],
-              ),
-            ),
+          return SubscriptionSummaryCard(
+            info: info,
+            onManage: () => _manageCurrent(info),
           );
         },
       ),
@@ -222,15 +190,16 @@ class _SubscriptionManagementScreenState
                       color: AppColors.coral,
                     ),
                     title: Text(
-                      ExternalPaymentProduct.fromId(
-                            item['product_id']?.toString() ?? '',
-                          )?.label ??
-                          'Achat MapLov',
+                      BillingProductPresentation(
+                        item['product_id']?.toString() ?? '',
+                      ).offerLabel(
+                        Localizations.localeOf(context).languageCode == 'fr',
+                      ),
                     ),
                     subtitle: Text(
-                      '${item['entitlement_kind'] == 'boost' ? 'Actif • ' : ''}'
+                      '${item['entitlement_kind'] == 'boost' ? (Localizations.localeOf(context).languageCode == 'fr' ? 'Actif • ' : 'Active • ') : ''}'
                       '${_remaining(item['expires_at'])}\n'
-                      'Expire le ${_purchaseDate(item['expires_at'])}',
+                      '${Localizations.localeOf(context).languageCode == 'fr' ? 'Expire le' : 'Expires on'} ${_purchaseDate(item['expires_at'])}',
                     ),
                     isThreeLine: true,
                   ),
@@ -245,7 +214,9 @@ class _SubscriptionManagementScreenState
                     ),
                     title: const Text('Super Likes'),
                     subtitle: Text(
-                      '${balanceSnapshot.data ?? 0} restant${(balanceSnapshot.data ?? 0) == 1 ? '' : 's'}',
+                      Localizations.localeOf(context).languageCode == 'fr'
+                          ? '${balanceSnapshot.data ?? 0} restant${(balanceSnapshot.data ?? 0) == 1 ? '' : 's'}'
+                          : '${balanceSnapshot.data ?? 0} remaining',
                     ),
                   ),
                 ),
@@ -275,10 +246,11 @@ class _SubscriptionManagementScreenState
               for (final item in history)
                 ListTile(
                   title: Text(
-                    ExternalPaymentProduct.fromId(
-                          item['product_id']?.toString() ?? '',
-                        )?.label ??
-                        'Achat MapLov',
+                    BillingProductPresentation(
+                      item['product_id']?.toString() ?? '',
+                    ).offerLabel(
+                      Localizations.localeOf(context).languageCode == 'fr',
+                    ),
                   ),
                   subtitle: Text(_purchaseDate(item['created_at'])),
                 ),
@@ -296,13 +268,23 @@ class _SubscriptionManagementScreenState
       FutureBuilder<SubscriptionInfo>(
         future: subscription,
         builder: (context, snapshot) {
+          final info = snapshot.data;
+          if (info == null ||
+              !info.hasPaidSubscription ||
+              !info.autoRenewEnabled) {
+            return const SizedBox.shrink();
+          }
           final provider = _externalProvider(snapshot.data?.provider);
           return ListTile(
             leading: const Icon(Icons.cancel_outlined),
             title: const Text('Cancel automatic renewal'),
             subtitle: Text(
               provider == null
-                  ? 'Open your store subscription settings. Benefits remain active until the paid period ends.'
+                  ? Localizations.localeOf(context).languageCode == 'fr'
+                        ? 'Ouvrez les paramètres d’abonnement de votre boutique. Vos avantages restent actifs jusqu’à la fin de la période payée.'
+                        : 'Open your store subscription settings. Benefits remain active until the paid period ends.'
+                  : Localizations.localeOf(context).languageCode == 'fr'
+                  ? 'Gérez cet abonnement avec ${provider.label}. Vos avantages restent actifs jusqu’à la fin de la période payée.'
                   : 'Manage this subscription with ${provider.label}. Benefits remain active until the paid period ends.',
             ),
             onTap: provider == null
@@ -353,13 +335,10 @@ class _SubscriptionManagementScreenState
                       .map(
                         (item) => ListTile(
                           title: Text(
-                            '${item['tier']} • ${item['event_type']} • ${item['status']}',
+                            '${BillingProductPresentation(item['product_id']?.toString() ?? '', tier: item['tier']?.toString()).offerLabel(Localizations.localeOf(context).languageCode == 'fr')} • ${billingStatus(item['status']?.toString(), Localizations.localeOf(context).languageCode == 'fr')}',
                           ),
                           subtitle: Text(
-                            '${item['provider']} • '
-                                    '${item['created_at'] ?? ''}'
-                                .split('T')
-                                .first,
+                            '${billingProvider(item['provider']?.toString(), Localizations.localeOf(context).languageCode == 'fr')} • ${_purchaseDate(item['created_at'])}',
                           ),
                         ),
                       )
@@ -372,7 +351,97 @@ class _SubscriptionManagementScreenState
 
   String _purchaseDate(dynamic value) {
     final parsed = DateTime.tryParse(value?.toString() ?? '');
-    return parsed == null ? '—' : DateFormat.yMMMd().add_Hm().format(parsed);
+    return parsed == null
+        ? '—'
+        : DateFormat.yMMMd(
+            Localizations.localeOf(context).toLanguageTag(),
+          ).add_Hm().format(parsed.toLocal());
+  }
+}
+
+class SubscriptionSummaryCard extends StatelessWidget {
+  const SubscriptionSummaryCard({super.key, required this.info, this.onManage});
+  final SubscriptionInfo info;
+  final VoidCallback? onManage;
+  @override
+  Widget build(BuildContext context) {
+    final locale = Localizations.localeOf(context);
+    final fr = locale.languageCode == 'fr';
+    final welcome = info.origin == SubscriptionOrigin.welcomeOffer;
+    final administrative = info.origin == SubscriptionOrigin.administrative;
+    final canRenew = info.hasPaidSubscription;
+    final expiry = info.renewsAt == null
+        ? null
+        : DateFormat.yMMMd(
+            locale.toLanguageTag(),
+          ).add_Hm().format(info.renewsAt!.toLocal());
+    return Card(
+      color: AppColors.palePink,
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              fr ? 'Mon abonnement' : 'My membership',
+              style: const TextStyle(color: AppColors.grayText),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'MapLov ${context.tr(info.displayName)}${welcome ? (fr ? ' — Offre de bienvenue' : ' — Welcome offer') : ''}',
+              style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
+            ),
+            if (welcome) ...[
+              Text(fr ? 'Offre : 3 mois gratuits' : 'Offer: 3 months free'),
+              Text(
+                fr
+                    ? 'Origine : Promotion des 1 000 premiers comptes valides'
+                    : 'Origin: Promotion for the first 1,000 valid accounts',
+              ),
+              Text(fr ? 'Prix : Gratuit' : 'Price: Free'),
+            ] else if (administrative)
+              Text(
+                fr
+                    ? 'Origine : Attribution administrative'
+                    : 'Origin: Administrative grant',
+              )
+            else if (canRenew)
+              Text(
+                '${fr ? 'Paiement' : 'Payment'} : ${billingProvider(info.provider, fr)}',
+              ),
+            if (expiry != null)
+              Text(
+                '${canRenew && info.autoRenewEnabled ? (fr ? 'Renouvellement le' : 'Renews on') : (fr ? 'Expire le' : 'Expires on')} $expiry',
+              )
+            else
+              Text(
+                fr
+                    ? 'Date d’expiration non communiquée'
+                    : 'Expiration date not provided',
+              ),
+            Text(
+              '${fr ? 'Renouvellement automatique' : 'Automatic renewal'} : ${!canRenew
+                  ? (fr ? 'Non applicable' : 'Not applicable')
+                  : info.autoRenewEnabled
+                  ? (fr ? 'Activé' : 'Enabled')
+                  : (fr ? 'Désactivé' : 'Disabled')}',
+            ),
+            if (info.hasPaidSubscription && info.isPromotionalVip)
+              Text(
+                '${fr ? 'Abonnement payant conservé' : 'Existing paid membership'} : ${info.baseDisplayName}',
+              ),
+            if (canRenew && onManage != null) ...[
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                onPressed: onManage,
+                icon: const Icon(Icons.settings_outlined),
+                label: Text(fr ? 'Gérer' : 'Manage'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 }
 

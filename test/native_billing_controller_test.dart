@@ -278,8 +278,15 @@ void main() {
       expect(gateway.consumables.single, isTrue);
       await deliver(gateway, billing, [purchase()]);
       expect(billing.lastVerifiedProductId, 'super_likes_5');
+      expect(billing.lastVerifiedResult?['entitled'], isTrue);
+      expect(
+        () => billing.lastVerifiedResult!['entitled'] = false,
+        throwsUnsupportedError,
+      );
       expect(gateway.completed, isEmpty);
       expect(storage.value, '{}');
+      await billing.buyGoogleOffer(offer);
+      expect(billing.lastVerifiedResult, isNull);
     },
   );
 

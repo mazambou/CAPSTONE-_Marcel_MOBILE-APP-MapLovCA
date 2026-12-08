@@ -86,6 +86,10 @@ class MapLovLocalizations {
       _values[locale.languageCode]?[key] ?? _values['en']![key] ?? key;
 
   static const _french = <String, String>{
+    'Improve your visibility!': 'Améliorez votre visibilité !',
+    'All other conditions being equal, verified profiles appear before unverified profiles in search results.':
+        'À conditions équivalentes, les profils vérifiés apparaissent avant les profils non vérifiés dans les résultats de recherche.',
+    'Skip for now': 'Ignorer pour le moment',
     'Restore purchases before changing this plan.':
         'Restaurez vos achats avant de changer ce forfait.',
     'Google Play memberships and purchases':

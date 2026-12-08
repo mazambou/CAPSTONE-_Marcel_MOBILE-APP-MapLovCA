@@ -118,6 +118,9 @@ class BillingPurchaseSummary {
     this.balance,
     this.startsAt,
     this.expiresAt,
+    this.country,
+    this.autoRenew,
+    this.months,
   });
   final String productId;
   final String? tier;
@@ -126,6 +129,9 @@ class BillingPurchaseSummary {
   final int? balance;
   final DateTime? startsAt;
   final DateTime? expiresAt;
+  final String? country;
+  final bool? autoRenew;
+  final int? months;
   BillingProductPresentation get product =>
       BillingProductPresentation(productId, tier: tier);
 
@@ -164,6 +170,20 @@ class BillingPurchaseSummary {
   };
 }
 
+List<CommercialOffer> billingOffersForMode(
+  Iterable<CommercialOffer> offers,
+  CommercialRenewal mode,
+  CommercialTier tier,
+) =>
+    offers.where((o) => o.renewal == mode && o.tier == tier).toList()
+      ..sort((a, b) => (a.months ?? 0).compareTo(b.months ?? 0));
+
+bool billingOfferNeedsWarning(String existingTier, CommercialTier? proposed) {
+  const rank = {'free': 0, 'plus': 1, 'vip': 2, 'elite': 2, 'platinum': 3};
+  return proposed != null &&
+      (rank[existingTier] ?? 0) >= (rank[proposed.name] ?? 0);
+}
+
 String billingDuration(int seconds, bool french) {
   if (seconds % 86400 == 0) {
     final days = seconds ~/ 86400;
@@ -189,6 +209,9 @@ String billingProvider(String? provider, bool french) => switch (provider) {
 String billingStatus(String? status, bool french) {
   const names = {
     'active': ['Active', 'Actif'],
+    'available': ['Available', 'Disponible'],
+    'suspended': ['Suspended', 'Suspendu'],
+    'revoked': ['Revoked', 'Révoqué'],
     'cancelled': ['Cancelled', 'Résilié'],
     'expired': ['Expired', 'Expiré'],
     'pending': ['Pending', 'En attente'],

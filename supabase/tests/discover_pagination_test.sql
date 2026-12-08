@@ -1,7 +1,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(13);
+select no_plan();
 
 select has_function(
   'public',
@@ -212,6 +212,7 @@ select * from public.discover_profiles_page(
             (item_cursor->>'engagement')::integer,
             (item_cursor->>'compatibility')::integer,
             (item_cursor->>'created')::bigint,
+            (item_cursor->>'verified')::integer,
             item_cursor->>'id'
    limit 1),
   30
@@ -251,6 +252,61 @@ select is(
   21,
   'verified-only filtering happens before LIMIT'
 );
+
+-- Full cohorts and small pages exercise a tie across a page boundary.
+create temporary table verified_discovery_first on commit drop as
+select * from public.discover_profiles_page('Discover',jsonb_build_object('genders',jsonb_build_array('Woman'),'minimum_age',18,'maximum_age',80,'distance_km',50,'location_mode','near_me','required_location',false),null,60)
+with ordinality;
+-- Keep the established page-size cap of 40; collect the final four on page 2.
+create temporary table verified_discovery_cohort on commit drop as
+select * from verified_discovery_first
+union all
+select item,item_cursor,has_more,ordinality+40 from public.discover_profiles_page('Discover',
+jsonb_build_object('genders',jsonb_build_array('Woman'),'minimum_age',18,'maximum_age',80,'distance_km',50,'location_mode','near_me','required_location',false),
+(select item_cursor from verified_discovery_first order by ordinality desc limit 1),40) with ordinality;
+select is((select count(*)::integer from verified_discovery_cohort),44,'The verified tie-break neither adds nor removes candidates');
+select ok(exists(select 1 from verified_discovery_cohort a join verified_discovery_cohort b
+ on a.item_cursor-'id'-'verified'=b.item_cursor-'id'-'verified'
+ where a.item->>'is_verified'='true' and b.item->>'is_verified'='false'),'Fixtures include verified/unverified profiles with every prior priority equal');
+select ok(not exists(select 1 from verified_discovery_cohort a join verified_discovery_cohort b
+ on a.item_cursor-'id'-'verified'=b.item_cursor-'id'-'verified'
+ where a.item->>'is_verified'='false' and b.item->>'is_verified'='true' and a.ordinality<b.ordinality),'Verified profiles precede unverified profiles only within exact priority ties');
+select ok(not exists(select 1 from (
+ select array[(item_cursor->>'tier')::bigint,(item_cursor->>'boost')::bigint,(item_cursor->>'popularity')::bigint,
+ (item_cursor->>'new')::bigint,(item_cursor->>'engagement')::bigint,(item_cursor->>'compatibility')::bigint,(item_cursor->>'created')::bigint] priorities,
+ lag(array[(item_cursor->>'tier')::bigint,(item_cursor->>'boost')::bigint,(item_cursor->>'popularity')::bigint,
+ (item_cursor->>'new')::bigint,(item_cursor->>'engagement')::bigint,(item_cursor->>'compatibility')::bigint,(item_cursor->>'created')::bigint]) over(order by ordinality) prior
+ from verified_discovery_cohort) ranks where prior<priorities),'Tier, Boost, popularity, recency, engagement, compatibility and creation priorities remain unchanged');
+select ok((select bool_and(item_cursor?'verified' and (item_cursor->>'verified')::integer=case when item->>'is_verified'='true' then 1 else 0 end) from verified_discovery_cohort),'New cursors contain the actual verified tie-break');
+create function pg_temp.walk_discovery(legacy boolean) returns table(profile_id uuid,cursor_out jsonb,seq integer)
+language plpgsql as $$
+declare boundary jsonb; r record; more boolean; received integer; pages integer:=0;
+begin
+ seq:=0;
+ boundary:=case when legacy then '{"tier":4,"boost":1,"popularity":9223372036854775807,"new":1,"engagement":2147483647,"compatibility":2147483647,"created":9223372036854775807,"id":"ffffffff-ffff-ffff-ffff-ffffffffffff"}'::jsonb else null end;
+ loop
+  received:=0; more:=false; pages:=pages+1;
+  for r in select * from public.discover_profiles_page('Discover',jsonb_build_object('genders',jsonb_build_array('Woman'),'minimum_age',18,'maximum_age',80,'distance_km',50,'location_mode','near_me','required_location',false),boundary,3) loop
+   profile_id:=(r.item->>'id')::uuid; cursor_out:=r.item_cursor; seq:=seq+1; received:=received+1;
+   boundary:=r.item_cursor; more:=r.has_more; return next;
+  end loop;
+  exit when received=0 or not more;
+  if pages>100 then raise exception 'Unstable discovery pagination'; end if;
+ end loop;
+end $$;
+create temporary table new_cursor_walk on commit drop as select * from pg_temp.walk_discovery(false);
+create temporary table legacy_cursor_walk on commit drop as select * from pg_temp.walk_discovery(true);
+select is((select count(distinct profile_id)::integer from new_cursor_walk),44,'Small verified-order pages return the entire cohort without omissions');
+select is((select count(*)::integer-count(distinct profile_id)::integer from new_cursor_walk),0,'Verified-order pages have no duplicate profile');
+select is((select array_agg(profile_id order by seq) from new_cursor_walk),(select array_agg((item->>'id')::uuid order by ordinality) from verified_discovery_cohort),'Small pages reproduce the exact full-cohort ordering');
+select is((select count(*)::integer from legacy_cursor_walk),44,'In-flight legacy cursors still return every candidate');
+select is((select count(distinct profile_id)::integer from legacy_cursor_walk),44,'Legacy pages have no overlap');
+select ok((select bool_and(not(cursor_out?'verified')) from legacy_cursor_walk),'Legacy chains retain the legacy protocol until the next fresh search');
+select is((select array_agg(profile_id order by seq) from legacy_cursor_walk),
+ (select array_agg((item->>'id')::uuid order by (item_cursor->>'tier')::integer desc,(item_cursor->>'boost')::integer desc,
+ (item_cursor->>'popularity')::bigint desc,(item_cursor->>'new')::integer desc,(item_cursor->>'engagement')::integer desc,
+ (item_cursor->>'compatibility')::integer desc,(item_cursor->>'created')::bigint desc,(item_cursor->>'id')::uuid desc) from verified_discovery_cohort),
+ 'Legacy chains preserve their original ordering rather than silently switching mid-pagination');
 
 select * from finish();
 rollback;

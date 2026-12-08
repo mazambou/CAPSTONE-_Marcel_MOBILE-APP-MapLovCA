@@ -8,6 +8,37 @@ class ProfileSetupScreen extends StatefulWidget {
 
 enum DuplicateAccountResolution { login, recoverAndDelete }
 
+Future<bool> confirmUnverifiedDiscoveryVisibility(
+  BuildContext context, {
+  required bool isVerified,
+}) async {
+  if (isVerified) return true;
+  return await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => AlertDialog(
+          key: const Key('unverified_discovery_visibility_dialog'),
+          title: const Text('Improve your visibility!'),
+          content: const Text(
+            'All other conditions being equal, verified profiles appear before unverified profiles in search results.',
+          ),
+          actions: [
+            TextButton(
+              key: const Key('unverified_visibility_skip'),
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Skip for now'),
+            ),
+            FilledButton(
+              key: const Key('unverified_visibility_verify'),
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Verify my profile'),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+}
+
 Future<DuplicateAccountResolution?> showDuplicateAccountResolutionDialog(
   BuildContext context,
 ) => showDialog<DuplicateAccountResolution>(
@@ -545,6 +576,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   }
 
   Future<void> _continue() async {
+    if (saving) return;
     if (MapLovRepository.instance.isLive) {
       try {
         selfieRequired = await MapLovRepository.instance
@@ -636,6 +668,27 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
         'origin_city_id': _cityId(originCountry, originRegion, originCity),
       });
       await MapLovRepository.instance.completeProfileIfReady();
+      final profile = await MapLovRepository.instance.myProfileDetails();
+      if (!mounted) return;
+      final continueWithoutVerification =
+          await confirmUnverifiedDiscoveryVisibility(
+            context,
+            isVerified: profile?['is_verified'] == true,
+          );
+      if (!mounted) return;
+      if (!continueWithoutVerification) {
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => const ManagePhotosScreen(startVerification: true),
+          ),
+        );
+        if (mounted) {
+          photos = _loadProfilePhotos();
+          await _loadFaceReference();
+        }
+        return;
+      }
       if (mounted) Navigator.pushNamed(context, AppRoutes.preferences);
     } catch (error) {
       if (mounted) {

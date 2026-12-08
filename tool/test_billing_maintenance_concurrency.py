@@ -41,6 +41,22 @@ assert require(f"select count(*)||':'||max(super_likes_remaining) from private.p
 assert require(f"select super_likes_balance from public.user_consumable_balances where user_id='{owner}';") == '30'
 print('PASS: 16 simultaneous workers -> one monthly grant, four Boosts and thirty Super Likes')
 
+# Verified RTDN-shaped receipt application races with the monthly worker.
+rtdn = dict(kind='subscription',token='monthly-rtdn-'+str(uuid.uuid4()),productId='maplov_platinum',
+    basePlanId='platinum-yearly',tier='platinum',status='active',environment='sandbox',
+    verifiedAt=datetime.now(timezone.utc).isoformat(),periodStart=datetime.now(timezone.utc).isoformat(),
+    periodEnd=datetime(datetime.now(timezone.utc).year+1,12,1,tzinfo=timezone.utc).isoformat(),
+    orderId='GPA.local.rtdn.'+str(uuid.uuid4()),quantity=1,refundedQuantity=0,
+    autoRenewEnabled=True,obfuscatedAccountId=hashlib.sha256(owner.encode()).hexdigest(),needsFinalization='none')
+rtdn_json=json.dumps(rtdn).replace("'", "''")
+rtdn_sql=service+f"select public.apply_google_play_purchase('{rtdn_json}'::jsonb,'{owner}',true,false,'monthly-concurrency-{owner}@maplov.test');"
+with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
+    raced=list(pool.map(lambda i: query(rtdn_sql if i%2 else service+'select public.allocate_platinum_monthly_benefits();'),range(16)))
+assert all(r.returncode==0 for r in raced), 'RTDN/Cron race failed'
+assert require(f"select count(*) from private.platinum_monthly_allocations where user_id='{owner}';")=='1'
+assert require(f"select super_likes_balance from public.user_consumable_balances where user_id='{owner}';")=='30'
+print('PASS: 16 concurrent Cron/verified RTDN applications -> one monthly lot without duplicate credits')
+
 request_id = str(uuid.uuid4())
 with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
     results = list(pool.map(lambda _: query(member + f"select public.activate_my_platinum_boost('{request_id}');"), range(12)))

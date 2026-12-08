@@ -116,44 +116,8 @@ class PremiumScreen extends StatelessWidget {
                       ],
                       _StoreCatalog(onlySilhouettePlans: onlySilhouettePlans),
                       if (!onlySilhouettePlans) ...[
-                        const SizedBox(height: 28),
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            'Comparer les niveaux',
-                            style: Theme.of(context).textTheme.headlineSmall
-                                ?.copyWith(fontWeight: FontWeight.w800),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        if (isWide)
-                          IntrinsicHeight(
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: _plans
-                                  .map(
-                                    (plan) => Expanded(
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 7,
-                                        ),
-                                        child: _PremiumPlanCard(
-                                          plan: plan,
-                                          isWide: true,
-                                        ),
-                                      ),
-                                    ),
-                                  )
-                                  .toList(),
-                            ),
-                          )
-                        else
-                          ..._plans.map(
-                            (plan) => Padding(
-                              padding: const EdgeInsets.only(bottom: 16),
-                              child: _PremiumPlanCard(plan: plan),
-                            ),
-                          ),
+                        const SizedBox(height: 20),
+                        const _VipInvisibleModeControl(),
                         const SizedBox(height: 8),
                         const _PremiumSecurityCard(),
                         const SizedBox(height: 20),
@@ -313,7 +277,10 @@ class _PremiumHeader extends StatelessWidget {
   }
 }
 
+// Legacy checkout helpers retained; the catalogue now groups store variants.
+// ignore: unused_element
 class _PremiumPlanCard extends StatelessWidget {
+  // ignore: unused_element_parameter
   const _PremiumPlanCard({required this.plan, this.isWide = false});
 
   final _PremiumPlan plan;
@@ -675,6 +642,7 @@ class _StoreCatalogItem {
     required this.icon,
     this.badge,
     this.monthlyEquivalent,
+    this.amountMinor,
   });
 
   final ExternalPaymentProduct product;
@@ -685,6 +653,7 @@ class _StoreCatalogItem {
   final IconData icon;
   final String? badge;
   final String? monthlyEquivalent;
+  final int? amountMinor;
 
   List<String> get benefits => switch (product) {
     ExternalPaymentProduct.plusMonthly => const [
@@ -808,6 +777,7 @@ class _StoreCatalogState extends State<_StoreCatalog> {
   static const items = [
     _StoreCatalogItem(
       product: ExternalPaymentProduct.plusMonthly,
+      amountMinor: 1299,
       category: 'Abonnements',
       price: r'12,99 $ CAD / mois',
       summary: 'Les avantages MapLov Plus avec paiement mensuel.',
@@ -818,6 +788,7 @@ class _StoreCatalogState extends State<_StoreCatalog> {
     ),
     _StoreCatalogItem(
       product: ExternalPaymentProduct.plusYearly,
+      amountMinor: 9999,
       category: 'Abonnements',
       price: r'99,99 $ CAD / an',
       summary: r'Économisez 55,89 $ CAD, soit 36 %.',
@@ -830,6 +801,7 @@ class _StoreCatalogState extends State<_StoreCatalog> {
     ),
     _StoreCatalogItem(
       product: ExternalPaymentProduct.vipMonthly,
+      amountMinor: 1999,
       category: 'Abonnements',
       price: r'19,99 $ CAD / mois',
       summary: 'L’expérience MapLov complète avec paiement mensuel.',
@@ -840,6 +812,7 @@ class _StoreCatalogState extends State<_StoreCatalog> {
     ),
     _StoreCatalogItem(
       product: ExternalPaymentProduct.vipYearly,
+      amountMinor: 14999,
       category: 'Abonnements',
       price: r'149,99 $ CAD / an',
       summary: r'Économisez 89,89 $ CAD, soit 37 %.',
@@ -942,6 +915,7 @@ class _StoreCatalogState extends State<_StoreCatalog> {
   late final Future<List<Map<String, dynamic>>> _entitlements;
   late final Future<int> _superLikes;
   Map<String, Map<String, dynamic>> _promotions = const {};
+  String? _selectedProductId;
 
   @override
   void initState() {
@@ -969,6 +943,237 @@ class _StoreCatalogState extends State<_StoreCatalog> {
   String _promotionPrice(Map<String, dynamic> promotion) {
     final amount = (promotion['promotional_amount_minor'] as num).toInt();
     return '${(amount / 100).toStringAsFixed(2).replaceAll('.', ',')} \$ CAD';
+  }
+
+  int _oneTimeOrder(_StoreCatalogItem item) =>
+      switch (BillingProductPresentation(item.product.id).kind) {
+        BillingProductKind.boost => 0,
+        BillingProductKind.superLikes => 1,
+        BillingProductKind.countryPass => 2,
+        BillingProductKind.internationalPass => 3,
+        _ => 4,
+      };
+
+  int _subscriptionAmount(_StoreCatalogItem item) =>
+      (_promotions[item.product.id]?['promotional_amount_minor'] as num?)
+          ?.toInt() ??
+      item.amountMinor!;
+
+  String _subscriptionPrice(BuildContext context, _StoreCatalogItem item) =>
+      NumberFormat.currency(
+        locale: Localizations.localeOf(context).toLanguageTag(),
+        name: 'CAD',
+      ).format(_subscriptionAmount(item) / 100);
+
+  Widget _subscriptionCard(
+    BuildContext context,
+    CommercialTier tier,
+    SubscriptionInfo subscription,
+  ) {
+    final fr = Localizations.localeOf(context).languageCode == 'fr';
+    final products = items
+        .where(
+          (item) =>
+              item.product.isSubscription &&
+              (tier == CommercialTier.plus
+                  ? item.product.name.startsWith('plus')
+                  : item.product.name.startsWith('vip')),
+        )
+        .toList();
+    final monthly = products
+        .where((item) => item.product.name.endsWith('Monthly'))
+        .firstOrNull;
+    final yearly = products
+        .where((item) => item.product.name.endsWith('Yearly'))
+        .firstOrNull;
+    String? saving;
+    if (monthly != null && yearly != null) {
+      final reference = _subscriptionAmount(monthly) * 12;
+      final difference = reference - _subscriptionAmount(yearly);
+      if (difference > 0) {
+        final amount = NumberFormat.currency(
+          locale: Localizations.localeOf(context).toLanguageTag(),
+          name: 'CAD',
+        ).format(difference / 100);
+        saving =
+            '${fr ? 'Économisez' : 'Save'} $amount (${(difference / reference * 100).floor()} %)';
+      }
+    }
+    return PremiumMembershipCard(
+      key: Key('store_membership_${tier.name}'),
+      tier: tier,
+      monthlyPrice: monthly == null
+          ? null
+          : _subscriptionPrice(context, monthly),
+      yearlyPrice: yearly == null ? null : _subscriptionPrice(context, yearly),
+      saving: saving,
+      onSelected: () =>
+          unawaited(_configureSubscription(context, products, subscription)),
+    );
+  }
+
+  Future<void> _configureSubscription(
+    BuildContext context,
+    List<_StoreCatalogItem> products,
+    SubscriptionInfo subscription,
+  ) async {
+    final fr = Localizations.localeOf(context).languageCode == 'fr';
+    _StoreCatalogItem? selected;
+    final result = await showModalBottomSheet<_StoreCatalogItem>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, update) => FractionallySizedBox(
+          heightFactor: 0.8,
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: ListView(
+              children: [
+                Text(
+                  fr
+                      ? 'Configurer votre abonnement'
+                      : 'Configure your membership',
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
+                const SizedBox(height: 16),
+                SegmentedButton<CommercialRenewal>(
+                  segments: [
+                    ButtonSegment(
+                      value: CommercialRenewal.automatic,
+                      label: Text(
+                        fr ? 'Renouvellement automatique' : 'Automatic renewal',
+                      ),
+                    ),
+                  ],
+                  selected: const {CommercialRenewal.automatic},
+                ),
+                Text(
+                  fr
+                      ? 'Le mode prépayé n’est pas disponible auprès de ce fournisseur.'
+                      : 'Prepaid access is not available from this provider.',
+                ),
+                const SizedBox(height: 12),
+                for (final item in products)
+                  MapLovStoreOfferCard(
+                    key: Key('store_product_${item.product.id}'),
+                    title: item.product.name.endsWith('Yearly')
+                        ? (fr ? '12 mois' : '12 months')
+                        : (fr ? '1 mois' : '1 month'),
+                    subtitle: fr
+                        ? 'Renouvellement automatique'
+                        : 'Automatic renewal',
+                    price: _subscriptionPrice(context, item),
+                    kind: BillingProductKind.subscription,
+                    selected: selected == item,
+                    onSelected: () => update(() => selected = item),
+                  ),
+                const SizedBox(height: 12),
+                FilledButton(
+                  key: const Key('store_configure_continue'),
+                  onPressed: selected == null
+                      ? null
+                      : () => Navigator.pop(sheetContext, selected),
+                  child: Text(fr ? 'Continuer' : 'Continue'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (result != null && context.mounted) {
+      await _details(
+        context,
+        result,
+        _promotions[result.product.id],
+        storeProductIncludedLabel(subscription, result.product),
+      );
+    }
+  }
+
+  Widget _productCard(
+    BuildContext context,
+    _StoreCatalogItem item,
+    SubscriptionInfo subscription,
+  ) {
+    final fr = Localizations.localeOf(context).languageCode == 'fr';
+    final promotion = _promotions[item.product.id];
+    final includedLabel = storeProductIncludedLabel(subscription, item.product);
+    final label = context
+        .tr(item.product.label)
+        .replaceFirst(RegExp(r'^MapLov\s*'), '');
+    return MapLovStoreOfferCard(
+      key: Key('store_product_${item.product.id}'),
+      title: 'MapLov - $label',
+      subtitle: item.product.isSubscription
+          ? (fr ? 'Renouvellement automatique' : 'Automatic renewal')
+          : (fr ? 'Achat ponctuel' : 'One-time purchase'),
+      price: promotion == null ? item.price : _promotionPrice(promotion),
+      kind: item.product.isSubscription
+          ? BillingProductKind.subscription
+          : BillingProductPresentation(item.product.id).kind,
+      selected: _selectedProductId == item.product.id,
+      onSelected: () {
+        setState(() => _selectedProductId = item.product.id);
+        unawaited(_details(context, item, promotion, includedLabel));
+      },
+      details:
+          item.badge == null &&
+              includedLabel == null &&
+              promotion == null &&
+              item.monthlyEquivalent == null
+          ? null
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (item.badge != null)
+                  Text(
+                    item.badge!,
+                    style: const TextStyle(
+                      color: AppColors.deepPink,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                if (includedLabel != null)
+                  Text(
+                    includedLabel,
+                    style: const TextStyle(
+                      color: Color(0xFF168447),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                if (promotion != null) ...[
+                  Text(
+                    item.price,
+                    style: const TextStyle(
+                      color: AppColors.grayText,
+                      decoration: TextDecoration.lineThrough,
+                    ),
+                  ),
+                  Text(
+                    promotion['name'].toString(),
+                    style: const TextStyle(
+                      color: AppColors.deepPink,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+                if (item.monthlyEquivalent != null)
+                  Text(
+                    item.monthlyEquivalent!,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+              ],
+            ),
+    );
   }
 
   Future<ExternalPaymentProvider?> _provider(BuildContext context) {
@@ -1145,6 +1350,8 @@ class _StoreCatalogState extends State<_StoreCatalog> {
                 ),
               ],
               const SizedBox(height: 18),
+              Text(item.summary, textAlign: TextAlign.center),
+              const SizedBox(height: 8),
               Text(item.details, textAlign: TextAlign.center),
               const SizedBox(height: 24),
               const Text(
@@ -1306,12 +1513,18 @@ class _StoreCatalogState extends State<_StoreCatalog> {
               ),
             const SizedBox(height: 24),
             for (final category in const [
-              'Abonnements',
               'Produits à achat unique',
+              'Abonnements',
             ])
               if (visibleItems.any((item) => item.category == category)) ...[
                 Text(
-                  category,
+                  category == 'Abonnements'
+                      ? (Localizations.localeOf(context).languageCode == 'fr'
+                            ? 'Abonnements'
+                            : 'Memberships')
+                      : (Localizations.localeOf(context).languageCode == 'fr'
+                            ? 'Achats ponctuels'
+                            : 'One-time purchases'),
                   style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                     fontWeight: FontWeight.w900,
                   ),
@@ -1319,8 +1532,12 @@ class _StoreCatalogState extends State<_StoreCatalog> {
                 const SizedBox(height: 6),
                 Text(
                   category == 'Abonnements'
-                      ? 'Choisissez une formule mensuelle ou annuelle.'
-                      : 'Achetez uniquement ce dont vous avez besoin, sans engagement.',
+                      ? (Localizations.localeOf(context).languageCode == 'fr'
+                            ? 'Choisissez votre bouquet, puis sa durée.'
+                            : 'Choose a membership, then its duration.')
+                      : (Localizations.localeOf(context).languageCode == 'fr'
+                            ? 'Achetez uniquement ce dont vous avez besoin, sans engagement.'
+                            : 'Buy only what you need, without a subscription.'),
                   style: const TextStyle(color: AppColors.grayText),
                 ),
                 const SizedBox(height: 12),
@@ -1333,163 +1550,33 @@ class _StoreCatalogState extends State<_StoreCatalog> {
                       spacing: 14,
                       runSpacing: 12,
                       children: [
-                        for (final item in visibleItems.where(
-                          (item) => item.category == category,
-                        ))
-                          SizedBox(
-                            width: width,
-                            child: Card(
-                              clipBehavior: Clip.antiAlias,
-                              child: InkWell(
-                                key: Key('store_product_${item.product.id}'),
-                                onTap: () => _details(
-                                  context,
-                                  item,
-                                  _promotions[item.product.id],
-                                  storeProductIncludedLabel(
-                                    subscription,
-                                    item.product,
-                                  ),
-                                ),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(16),
-                                  child: Row(
-                                    children: [
-                                      CircleAvatar(
-                                        backgroundColor: AppColors.palePink,
-                                        child: Icon(
-                                          item.icon,
-                                          color: AppColors.deepPink,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 14),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            if (item.badge != null) ...[
-                                              Container(
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                      horizontal: 8,
-                                                      vertical: 4,
-                                                    ),
-                                                decoration: BoxDecoration(
-                                                  color: AppColors.deepPink,
-                                                  borderRadius:
-                                                      BorderRadius.circular(20),
-                                                ),
-                                                child: Text(
-                                                  item.badge!,
-                                                  style: const TextStyle(
-                                                    color: Colors.white,
-                                                    fontSize: 10,
-                                                    fontWeight: FontWeight.w900,
-                                                  ),
-                                                ),
-                                              ),
-                                              const SizedBox(height: 6),
-                                            ],
-                                            Text(
-                                              item.product.label,
-                                              style: const TextStyle(
-                                                fontWeight: FontWeight.w800,
-                                              ),
-                                            ),
-                                            if (storeProductIncludedLabel(
-                                                  subscription,
-                                                  item.product,
-                                                )
-                                                case final includedLabel?) ...[
-                                              const SizedBox(height: 3),
-                                              Text(
-                                                includedLabel,
-                                                style: const TextStyle(
-                                                  color: Color(0xFF168447),
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w800,
-                                                ),
-                                              ),
-                                            ],
-                                            const SizedBox(height: 3),
-                                            if (_promotions[item.product.id]
-                                                case final promotion?) ...[
-                                              Text(
-                                                item.price,
-                                                style: const TextStyle(
-                                                  color: AppColors.grayText,
-                                                  decoration: TextDecoration
-                                                      .lineThrough,
-                                                ),
-                                              ),
-                                              Text(
-                                                _promotionPrice(promotion),
-                                                style: const TextStyle(
-                                                  color: AppColors.deepPink,
-                                                  fontWeight: FontWeight.w900,
-                                                ),
-                                              ),
-                                              Text(
-                                                promotion['name'].toString(),
-                                                style: const TextStyle(
-                                                  color: AppColors.deepPink,
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w800,
-                                                ),
-                                              ),
-                                            ] else
-                                              Text(
-                                                item.price,
-                                                style: const TextStyle(
-                                                  color: AppColors.deepPink,
-                                                  fontWeight: FontWeight.w700,
-                                                ),
-                                              ),
-                                            if (item.monthlyEquivalent !=
-                                                null) ...[
-                                              const SizedBox(height: 3),
-                                              Text(
-                                                item.monthlyEquivalent!,
-                                                style: const TextStyle(
-                                                  fontWeight: FontWeight.w700,
-                                                ),
-                                              ),
-                                            ],
-                                            const SizedBox(height: 3),
-                                            Text(
-                                              item.summary,
-                                              style: const TextStyle(
-                                                color: AppColors.grayText,
-                                                fontSize: 12,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      Icon(
-                                        storeProductIncludedLabel(
-                                                  subscription,
-                                                  item.product,
-                                                ) ==
-                                                null
-                                            ? Icons.chevron_right_rounded
-                                            : Icons.check_circle_rounded,
-                                        color:
-                                            storeProductIncludedLabel(
-                                                  subscription,
-                                                  item.product,
-                                                ) ==
-                                                null
-                                            ? null
-                                            : const Color(0xFF168447),
-                                      ),
-                                    ],
-                                  ),
-                                ),
+                        if (category == 'Abonnements')
+                          for (final tier in [
+                            CommercialTier.plus,
+                            CommercialTier.vip,
+                          ])
+                            SizedBox(
+                              width: width,
+                              child: _subscriptionCard(
+                                context,
+                                tier,
+                                subscription,
                               ),
+                            )
+                        else
+                          for (final item
+                              in visibleItems
+                                  .where((item) => item.category == category)
+                                  .toList()
+                                ..sort(
+                                  (a, b) => _oneTimeOrder(
+                                    a,
+                                  ).compareTo(_oneTimeOrder(b)),
+                                ))
+                            SizedBox(
+                              width: width,
+                              child: _productCard(context, item, subscription),
                             ),
-                          ),
                       ],
                     );
                   },
@@ -1817,4 +1904,210 @@ class _PremiumPlan {
   final bool highlighted;
   final bool isCurrent;
   final String? productId;
+}
+
+/// Shared presentation only. Prices and available variants come from each store.
+class PremiumMembershipCard extends StatelessWidget {
+  const PremiumMembershipCard({
+    super.key,
+    required this.tier,
+    this.monthlyPrice,
+    this.yearlyPrice,
+    this.fallbackPrice,
+    this.saving,
+    this.onSelected,
+  });
+  final CommercialTier tier;
+  final String? monthlyPrice;
+  final String? yearlyPrice;
+  final String? fallbackPrice;
+  final String? saving;
+  final VoidCallback? onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final fr = Localizations.localeOf(context).languageCode == 'fr';
+    final platinum = tier == CommercialTier.platinum;
+    final vip = tier == CommercialTier.vip;
+    final name = platinum
+        ? 'Platinum'
+        : vip
+        ? 'VIP'
+        : 'Plus';
+    final existing = PremiumScreen._plans[vip || platinum ? 2 : 1];
+    final allowance = CommercialAllowances.byTier[tier]!;
+    final benefits = platinum
+        ? <String>[
+            fr ? 'Tous les avantages VIP' : 'All VIP benefits',
+            fr
+                ? 'Contact direct sans Match et premier contact prioritaire'
+                : 'Direct messaging without a Match and priority first contact',
+            fr
+                ? 'Suivi du premier contact, y compris lorsqu’il est ignoré'
+                : 'First-contact tracking, including ignored contacts',
+            fr
+                ? 'Recherche mondiale simultanée'
+                : 'Search all countries simultaneously',
+            fr
+                ? 'Priorité maximale dans Discovery et les Likes'
+                : 'Highest priority in Discovery and Likes',
+            '${allowance.monthlyBoosts30m} Boosts ${fr ? 'de 30 min par mois' : 'of 30 min per month'}',
+            '${allowance.monthlySuperLikes} Super Likes ${fr ? 'par mois' : 'per month'}',
+            '${allowance.albums} ${fr ? 'albums privés et' : 'private albums and'} ${allowance.photos} photos',
+            '${allowance.dailyGardenRequests} ${fr ? 'demandes Jardin secret par jour' : 'Secret Garden requests per day'}',
+            fr
+                ? 'Badge et filtre Platinum exclusifs'
+                : 'Exclusive Platinum badge and filter',
+          ]
+        : <String>[
+            context.tr(existing.featuresTitle!),
+            ...existing.features
+                .where((feature) => !feature.contains('Secret Garden'))
+                .map(context.tr),
+            '${allowance.albums} ${fr ? 'albums privés et' : 'private albums and'} ${allowance.photos} photos',
+            '${allowance.dailyGardenRequests} ${fr ? 'demandes Jardin secret par jour' : 'Secret Garden requests per day'}',
+          ];
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 10),
+      color: platinum ? const Color(0xFFFFFCF3) : const Color(0xFFFFF7FA),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(22),
+        side: BorderSide(
+          color: platinum ? const Color(0xFFE8C568) : AppColors.blush,
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(22),
+        onTap: onSelected,
+        child: Padding(
+          padding: const EdgeInsets.all(22),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (platinum)
+                const SizedBox(
+                  height: 64,
+                  child: Center(
+                    child: CustomPaint(
+                      size: Size(64, 64),
+                      painter: _PremiumCrownPainter(),
+                    ),
+                  ),
+                )
+              else
+                Icon(
+                  vip ? Icons.workspace_premium_rounded : Icons.diamond_rounded,
+                  size: 64,
+                  color: AppColors.deepPink,
+                ),
+              const SizedBox(height: 12),
+              Text(
+                name,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 26,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                platinum
+                    ? (fr
+                          ? 'Le contact prioritaire, la découverte sans frontières'
+                          : 'Priority connections, discovery without borders')
+                    : context.tr(existing.tagline).replaceAll('\n', ' '),
+                textAlign: TextAlign.center,
+              ),
+              if (monthlyPrice != null) ...[
+                const SizedBox(height: 18),
+                Text(
+                  '$monthlyPrice / ${fr ? 'mois' : 'month'}',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.deepPink,
+                  ),
+                ),
+              ],
+              if (yearlyPrice != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  '$yearlyPrice / ${fr ? 'an' : 'year'}',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ],
+              if (fallbackPrice != null)
+                Text(fallbackPrice!, textAlign: TextAlign.center),
+              if (saving != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    saving!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: AppColors.deepPink,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 18),
+              for (final benefit in benefits)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 5),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(
+                        Icons.check_circle_outline_rounded,
+                        size: 19,
+                        color: AppColors.deepPink,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(child: Text(benefit)),
+                    ],
+                  ),
+                ),
+              const SizedBox(height: 18),
+              FilledButton(
+                onPressed: onSelected,
+                child: Text('${fr ? 'Choisir' : 'Choose'} $name'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PremiumCrownPainter extends CustomPainter {
+  const _PremiumCrownPainter();
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.scale(size.width / 48, size.height / 48);
+    final stroke = Paint()
+      ..color = const Color(0xFFD5A500)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.5
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final crown = Path()
+      ..moveTo(5, 14)
+      ..lineTo(15, 23)
+      ..lineTo(24, 6)
+      ..lineTo(33, 23)
+      ..lineTo(43, 14)
+      ..lineTo(38, 34)
+      ..lineTo(10, 34)
+      ..close();
+    canvas.drawPath(crown, stroke);
+    canvas.drawLine(const Offset(11, 41), const Offset(37, 41), stroke);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _PremiumCrownPainter oldDelegate) => false;
 }

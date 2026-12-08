@@ -1,3 +1,4 @@
+import '../config/commercial_catalog.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -4134,18 +4135,36 @@ class MapLovRepository {
     });
   }
 
-  Future<List<Map<String, dynamic>>> adminSubscriptions() async {
+  Future<List<Map<String, dynamic>>> adminSubscriptions({
+    String search = '',
+  }) async {
     if (!isLive) return [];
-    return List<Map<String, dynamic>>.from(
-      await _client!
-          .from('subscriptions')
-          .select(
-            'id, user_id, tier, provider, status, is_current, '
-            'current_period_end, auto_renew_enabled, created_at, '
-            'source_purpose:receipt_metadata->>purpose, source_type:receipt_metadata->>source, promotion_key:receipt_metadata->>promotion_key',
-          )
-          .order('created_at', ascending: false)
-          .limit(300),
+    final rows = await _client!.rpc(
+      'admin_billing_subscriptions',
+      params: {'search_value': search},
+    );
+    return (rows as List)
+        .map((r) => Map<String, dynamic>.from(r as Map))
+        .toList();
+  }
+
+  Future<void> grantBillingSubscription(
+    String userId,
+    String tier, {
+    required DateTime expiresAt,
+    required String reason,
+    String? targetId,
+  }) async {
+    if (!isLive) return;
+    await _client!.rpc(
+      'admin_grant_billing_subscription',
+      params: {
+        'user_id_value': userId,
+        'tier_value': tier,
+        'expires_at_value': expiresAt.toUtc().toIso8601String(),
+        'reason_value': reason,
+        'target_id_value': targetId,
+      },
     );
   }
 
@@ -4601,6 +4620,9 @@ class MapLovRepository {
               (end == null || end.isAfter(DateTime.now())) &&
               (start == null || !start.isAfter(DateTime.now())) &&
               (item['is_current'] == true ||
+                  (item['provider'] == 'manual' &&
+                      (item['receipt_metadata'] as Map?)?['purpose'] ==
+                          'administrative_grant') ||
                   const {
                     'google',
                     'apple',
@@ -4675,10 +4697,21 @@ class MapLovRepository {
     if (isLive && verified?['subscriptionId'] is String) {
       membership = await _client!
           .from('subscriptions')
-          .select('product_id,tier,current_period_start,current_period_end')
+          .select(
+            'product_id,tier,current_period_start,current_period_end,auto_renew_enabled,base_plan:receipt_metadata->>base_plan_id',
+          )
           .eq('id', verified!['subscriptionId'])
           .eq('user_id', currentUserId!)
           .maybeSingle();
+    }
+    String? country;
+    if (isLive && description.kind == BillingProductKind.countryPass) {
+      final profile = await _client!
+          .from('profiles')
+          .select('country_name')
+          .eq('id', currentUserId!)
+          .maybeSingle();
+      country = profile?['country_name'] as String?;
     }
     int? balance;
     if (isLive && description.kind == BillingProductKind.superLikes) {
@@ -4695,6 +4728,16 @@ class MapLovRepository {
           membership?['product_id'] as String? ??
           productId,
       tier: membership?['tier'] as String?,
+      country: country,
+      autoRenew: membership?['auto_renew_enabled'] as bool?,
+      months: CommercialCatalog.offers
+          .where(
+            (o) =>
+                o.playProductId == productId &&
+                o.playBasePlanId == membership?['base_plan'],
+          )
+          .firstOrNull
+          ?.months,
       grantedUnits: (purchase?['quantity'] as num?)?.toInt(),
       durationSeconds: (purchase?['duration_seconds'] as num?)?.toInt(),
       balance: balance,
@@ -4742,16 +4785,16 @@ class MapLovRepository {
 
   Future<int> superLikesBalance() async {
     if (!isLive) return 0;
-    try {
-      final row = await _client!
-          .from('user_consumable_balances')
-          .select('super_likes_balance')
-          .eq('user_id', currentUserId!)
-          .maybeSingle();
-      return (row?['super_likes_balance'] as num?)?.toInt() ?? 0;
-    } on PostgrestException {
-      return 0;
+    final benefits = await platinumBenefits();
+    if (benefits['total_super_likes'] is num) {
+      return (benefits['total_super_likes'] as num).toInt();
     }
+    final row = await _client!
+        .from('user_consumable_balances')
+        .select('super_likes_balance')
+        .eq('user_id', currentUserId!)
+        .maybeSingle();
+    return (row?['super_likes_balance'] as num?)?.toInt() ?? 0;
   }
 
   Future<bool> hasActivePaymentEntitlement(String kind) async {

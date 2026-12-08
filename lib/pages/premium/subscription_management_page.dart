@@ -128,27 +128,6 @@ class _SubscriptionManagementScreenState
     super.dispose();
   }
 
-  String _remaining(dynamic value) {
-    final fr = Localizations.localeOf(context).languageCode == 'fr';
-    final end = DateTime.tryParse(value?.toString() ?? '');
-    if (end == null) return fr ? 'Échéance indisponible' : 'Expiry unavailable';
-    final duration = end.difference(DateTime.now());
-    if (duration.isNegative) return fr ? 'Expiré' : 'Expired';
-    if (duration.inDays > 0) {
-      return fr
-          ? 'Encore ${duration.inDays} jour${duration.inDays == 1 ? '' : 's'}'
-          : '${duration.inDays} day${duration.inDays == 1 ? '' : 's'} remaining';
-    }
-    if (duration.inHours > 0) {
-      return fr
-          ? 'Encore ${duration.inHours} h ${duration.inMinutes.remainder(60)} min'
-          : '${duration.inHours} h ${duration.inMinutes.remainder(60)} min remaining';
-    }
-    return fr
-        ? 'Encore ${duration.inMinutes.clamp(0, 59)} min'
-        : '${duration.inMinutes.clamp(0, 59)} min remaining';
-  }
-
   Future<void> _manageCurrent(SubscriptionInfo info) async {
     final provider = _externalProvider(info.provider);
     if (provider != null) {
@@ -196,12 +175,10 @@ class _SubscriptionManagementScreenState
                         Localizations.localeOf(context).languageCode == 'fr',
                       ),
                     ),
-                    subtitle: Text(
-                      '${item['entitlement_kind'] == 'boost' ? (Localizations.localeOf(context).languageCode == 'fr' ? 'Actif • ' : 'Active • ') : ''}'
-                      '${_remaining(item['expires_at'])}\n'
-                      '${Localizations.localeOf(context).languageCode == 'fr' ? 'Expire le' : 'Expires on'} ${_purchaseDate(item['expires_at'])}',
+                    subtitle: BillingCountdown(
+                      expiresAt: parseBillingDate(item['expires_at'])!,
+                      startsAt: parseBillingDate(item['starts_at']),
                     ),
-                    isThreeLine: true,
                   ),
                 ),
               FutureBuilder<int>(
@@ -349,14 +326,8 @@ class _SubscriptionManagementScreenState
     ],
   );
 
-  String _purchaseDate(dynamic value) {
-    final parsed = DateTime.tryParse(value?.toString() ?? '');
-    return parsed == null
-        ? '—'
-        : DateFormat.yMMMd(
-            Localizations.localeOf(context).toLanguageTag(),
-          ).add_Hm().format(parsed.toLocal());
-  }
+  String _purchaseDate(dynamic value) =>
+      formatBillingDate(value, Localizations.localeOf(context).toLanguageTag());
 }
 
 class SubscriptionSummaryCard extends StatelessWidget {
@@ -372,9 +343,7 @@ class SubscriptionSummaryCard extends StatelessWidget {
     final canRenew = info.hasPaidSubscription;
     final expiry = info.renewsAt == null
         ? null
-        : DateFormat.yMMMd(
-            locale.toLanguageTag(),
-          ).add_Hm().format(info.renewsAt!.toLocal());
+        : formatBillingDate(info.renewsAt, locale.toLanguageTag());
     return Card(
       color: AppColors.palePink,
       child: Padding(
@@ -453,12 +422,36 @@ class _PlatinumBenefitsCard extends StatefulWidget {
 
 class _PlatinumBenefitsCardState extends State<_PlatinumBenefitsCard> {
   late Future<Map<String, dynamic>> benefits;
+  Timer? _refreshTimer;
+  int _revision = 0;
   String? requestId;
   bool activating = false;
   @override
   void initState() {
     super.initState();
     benefits = MapLovRepository.instance.platinumBenefits();
+    _revision = PurchaseService.instance.verificationRevision;
+    PurchaseService.instance.addListener(_purchaseChanged);
+    _refreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) {
+        setState(() => benefits = MapLovRepository.instance.platinumBenefits());
+      }
+    });
+  }
+
+  void _purchaseChanged() {
+    final revision = PurchaseService.instance.verificationRevision;
+    if (mounted && revision != _revision) {
+      _revision = revision;
+      setState(() => benefits = MapLovRepository.instance.platinumBenefits());
+    }
+  }
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    PurchaseService.instance.removeListener(_purchaseChanged);
+    super.dispose();
   }
 
   Future<void> _activate() async {
@@ -488,22 +481,94 @@ class _PlatinumBenefitsCardState extends State<_PlatinumBenefitsCard> {
   Widget build(BuildContext context) => FutureBuilder<Map<String, dynamic>>(
     future: benefits,
     builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(
+              Localizations.localeOf(context).languageCode == 'fr'
+                  ? 'Avantages Platinum temporairement indisponibles.'
+                  : 'Platinum benefits are temporarily unavailable.',
+            ),
+          ),
+        );
+      }
       if (!snapshot.hasData) return const SizedBox.shrink();
-      final boosts = (snapshot.data!['boosts'] as num?)?.toInt() ?? 0;
-      final likes = (snapshot.data!['super_likes'] as num?)?.toInt() ?? 0;
-      if (boosts == 0 && likes == 0) return const SizedBox.shrink();
-      return Card(
-        child: ListTile(
-          title: const Text('Mes avantages Platinum'),
-          subtitle: Text(
-            '$boosts Boosts de 30 minutes • $likes Super Likes inclus disponibles',
-          ),
-          trailing: FilledButton(
-            onPressed: activating || boosts == 0 ? null : _activate,
-            child: const Text('Activer un Boost'),
-          ),
-        ),
+      final data = snapshot.data!;
+      final boosts = (data['boosts'] as num?)?.toInt() ?? 0;
+      final likes = (data['super_likes'] as num?)?.toInt() ?? 0;
+      if (data['eligible'] != true && boosts == 0 && likes == 0) {
+        return const SizedBox.shrink();
+      }
+      return PlatinumBenefitsDetails(
+        data: data,
+        activating: activating,
+        onActivate: _activate,
       );
     },
   );
+}
+
+class PlatinumBenefitsDetails extends StatelessWidget {
+  const PlatinumBenefitsDetails({
+    super.key,
+    required this.data,
+    required this.onActivate,
+    this.activating = false,
+  });
+  final Map<String, dynamic> data;
+  final VoidCallback onActivate;
+  final bool activating;
+  @override
+  Widget build(BuildContext context) {
+    final fr = Localizations.localeOf(context).languageCode == 'fr';
+    final boosts = (data['boosts'] as num?)?.toInt() ?? 0;
+    final likes = (data['super_likes'] as num?)?.toInt() ?? 0;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              fr ? 'Mes avantages Platinum' : 'My Platinum benefits',
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              fr
+                  ? '4 Boosts par mois · 30 minutes chacun'
+                  : '4 Boosts per month · 30 minutes each',
+            ),
+            Text(
+              '${fr ? 'Utilisés' : 'Used'} : ${data['boosts_used'] ?? 0} · ${fr ? 'Restants' : 'Remaining'} : $boosts',
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: activating || boosts == 0 ? null : onActivate,
+              icon: const Icon(Icons.rocket_launch_rounded),
+              label: Text(
+                fr
+                    ? 'Activer un Boost de 30 minutes'
+                    : 'Activate one 30-minute Boost',
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text('Super Likes Platinum : $likes'),
+            Text(
+              '${fr ? 'Super Likes indépendants' : 'Independent Super Likes'} : ${data['independent_super_likes'] ?? '—'}',
+            ),
+            Text(
+              '${fr ? 'Total utilisable' : 'Usable total'} : ${data['total_super_likes'] ?? '—'}',
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+            if (data['eligible'] == true && data['next_allocation_at'] != null)
+              Text(
+                '${fr ? 'Prochaine allocation' : 'Next allocation'} : ${formatBillingDate(data['next_allocation_at'], Localizations.localeOf(context).toLanguageTag())}',
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }

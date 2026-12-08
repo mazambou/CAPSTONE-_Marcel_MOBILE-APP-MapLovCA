@@ -1,7 +1,239 @@
 # Audit et implémentation Google Play Billing — MapLov
 
-Mise à jour : 2 décembre 2026. Achats commerciaux désactivés ; sandbox activé
+## Complément 14 — Présentation Premium (locale)
+
+Les achats ponctuels précèdent les abonnements sur Android et dans le catalogue
+web/iOS existant. Leur sélection et leurs parcours indépendants sont conservés.
+Aucun produit Mode invisible ou Album secret n'a été ajouté : ces achats ne sont
+pas présents dans les catalogues existants.
+
+Les cartes Plus/VIP/Platinum affichent les avantages déjà configurés et les prix
+mensuel/annuel disponibles. Sur Android, les prix viennent de Google Play ; une
+économie exige des prix de même devise et de même mode, avec une différence
+positive. Les durées et le toggle automatique/prépayé sont affichés uniquement
+après ouverture de la carte. Le jeton et le produit natifs sélectionnés sont
+transmis au parcours existant, avec sa confirmation et ses contrôles serveur.
+Le premier clic sur une durée la sélectionne ; le second poursuit la confirmation.
+
+Le web/iOS regroupe uniquement Plus et VIP, seuls abonnements déjà disponibles
+auprès de ses fournisseurs. Les durées existantes sont conservées, les promotions
+Stripe restent appliquées ; le prépayé est indiqué indisponible. Aucun nouveau
+produit, paiement ou droit n'est créé. La commande de navigation invisible reste
+accessible. Les anciens comparatifs répétés sont remplacés par les cartes du
+catalogue, sans changer les fonctions de facturation.
+
+Validation : suite Flutter hors tests golden **288 tests réussis** ; après la
+finition des pictogrammes et quotas, **24 contrôles ciblés et rendus** réussis.
+Analyse statique des cinq fichiers concernés : aucun problème. Vérification
+visuelle FR sur mobile et grand écran, sans modification des références.
+
+Livraison : client Flutter uniquement. Aucune migration ni fonction Edge à
+redéployer. Aucun déploiement, commit/push, APK ou AAB généré pour ce complément ;
+l'APK précédent ne contient pas ces changements d'interface.
+
+## Déploiement autorisé — 8 décembre 2026
+
+À la demande explicite de déploiement, les migrations suivantes ont été appliquées
+au projet `heqkgexzlhdnmrkuikle` :
+
+- `202612080001_platinum_cycle_repair.sql`
+- `202612080002_billing_admin_final.sql`
+- `202612080003_discovery_verified_tiebreak.sql`
+
+Le dry-run final confirme : `Remote database is up to date.` Aucun changement
+Edge n'était en attente. Les comparaisons avant/après confirment la conservation
+intégrale des lignes d'abonnements, soldes, achats indépendants et promotion VIP,
+ainsi que des cinq tâches Cron. Le lot Platinum historique est suspendu pendant
+le retour au VIP ; les 4 Boosts et 30 Super Likes inutilisés restent conservés et
+indisponibles tant que les conditions Platinum ne sont pas réunies.
+
+La maintenance de 12:30 UTC a répondu HTTP 200 et s'est terminée sans erreur
+Google Play ou remboursement, sans nouvelle allocation Platinum. Les RPC
+d'administration et de maintenance conservent leurs protections d'accès.
+Les achats commerciaux restent désactivés ; le périmètre sandbox serveur est
+inchangé. Aucun secret, seuil promotionnel ou automatisme tiers modifié.
+
+### APK Android de recette livré
+
+- Package : `ca.maplov.app` ; version : `1.0.5+5`.
+- Fichier : `build/app/outputs/flutter-apk/maplov-1.0.5+5-billing-test-signed.apk`.
+- Taille : 95172242 octets ; architectures ARM64, ARMv7 et x86_64.
+- Signature APK v2 vérifiée et certificat comparé à la clé Android existante.
+- SHA-256 APK : `e2e3f48c703ecd262d98b7e1cdaa5b0dde8acb9e9792b7d4c54441717c3977bf`.
+- SHA-256 certificat : `90e376a4090e2cc17ee79a8ce67cc36d736d2f2b4acb783a767c5d172ef581fa`.
+- Les 99 sources Dart compilées correspondent aux fichiers locaux actuels.
+- Mode Billing Test activé pour `heqkgexzlhdnmrkuikle`, autorisations sandbox
+  contrôlées côté serveur, achats commerciaux toujours désactivés.
+
+La compilation a utilisé une copie temporaire hors iCloud. Le plugin de
+`integration_test`, réservé aux tests, a été exclu des dépendances de cette
+copie uniquement pour éviter son enregistrement incorrect dans la release.
+Les sources et dépendances de travail du dépôt sont préservées. Aucun AAB
+recompilé, aucun commit/push et aucune publication Google Play.
+
+Les mentions « préparation locale » ci-dessous décrivent les phases historiques
+précédant ce déploiement. Aucun commit/push ni publication Google Play effectué.
+La publication du client web reste liée au commit et au pipeline Cloudflare du
+propriétaire du dépôt.
+
+Mise à jour : 8 décembre 2026. Achats commerciaux désactivés ; sandbox activé
 uniquement dans le périmètre serveur autorisé décrit ci-dessous.
+
+## Complément 13 — Discovery et vérification des profils
+
+Préparation locale uniquement, sans déploiement. Nouvelle migration :
+`202612080003_discovery_verified_tiebreak.sql`, à ajouter aux deux migrations
+Billing préparées dans la mission finale.
+
+Le moteur serveur conserve tous ses filtres, contrôles d'accès, priorités et
+limites de page. Le statut `is_verified` départage uniquement les profils dont
+les clés existantes sont identiques, après la création et avant l'UUID final.
+Le curseur et tous les ORDER BY utilisent la même clé. Une recherche nouvelle
+émet `verified` dans son curseur ; une chaîne de curseurs antérieure conserve
+intégralement son ancien ordre jusqu'au prochain chargement, sans bascule en
+cours de pagination.
+
+À la poursuite de la création de profil, le statut enregistré est relu. Les profils
+non vérifiés voient le popup informatif demandé en FR/EN. « Vérifier mon profil »
+ouvre le parcours de vérification existant ; « Ignorer pour le moment » poursuit
+vers les préférences. Aucun popup pour un statut déjà vérifié, aucune nouvelle
+condition d'admission à Discovery et aucune modification des règles obligatoires.
+
+Validation : 25 assertions Discovery, dont départage effectif, conservation des
+priorités, candidats inchangés et parcours complet des curseurs anciens/nouveaux.
+La suite SQL de régression complète passe : **283 assertions**. Douze tests Flutter
+ciblés passent : six cas du popup FR/EN, quatre du parcours de création de profil,
+un de Discovery en paysage et un de langue. Analyse statique sans problème.
+
+Fichiers ciblés : migration 0003, `profile_setup_page.dart`, `locale_service.dart`,
+`discover_pagination_test.sql`, `discovery_verification_prompt_test.dart` et adaptation
+du test de poursuite de profil dans `widget_test.dart`. Aucun fichier de classement
+Flutter, paiement, avantage Platinum ou fonction Edge modifié par ce complément.
+
+## Mission finale après recette — 8 décembre 2026
+
+**Corrections locales uniquement.** Aucun déploiement, migration distante, secret,
+paiement, activation commerciale, commit/push, APK ou AAB pendant cette mission.
+Les étapes de production plus bas appartiennent aux missions antérieures.
+
+### Cause exacte de l'anomalie Platinum
+
+Lecture seule des registres du compte de recette, heures de Toronto du 7 décembre :
+
+| Preuve serveur | Résultat |
+| --- | --- |
+| Début Platinum | 22:18:21 |
+| Création du lot | 22:20:06 : 4 Boosts / 30 Super Likes |
+| Expiration enregistrée du lot | **22:23:20**, fin initiale du court abonnement sandbox |
+| Période mensuelle du lot | Jusqu'au 7 janvier 2027 à 22:18:21 |
+| Retrait des crédits du solde | 22:25:04 ; retour à 34 crédits indépendants |
+| Fin réelle après renouvellements | 22:53:21 |
+| Réactivation prépayée | 22:56:52 ; Cron 23:00 : vérifié, aucun nouveau lot |
+
+Le worker utilisait `least(fin_du_cycle, expiration_initiale_de_la_source)` et ne
+prolongeait jamais le lot lors des renouvellements. L'expiration remettait ses
+compteurs à zéro sans conserver la distinction entre consommation et retrait.
+L'unicité du cycle empêchait ensuite une seconde attribution, mais ne permettait
+pas de reprendre les crédits inutilisés. **Il s'agit bien d'un défaut des droits,
+pas seulement de l'affichage.** Aucun Super Like consommé depuis l'allocation et
+aucun Boost inclus activé ne sont enregistrés pour ce compte.
+
+Le cache d'autorisation sandbox dure deux minutes alors que Cron passe toutes
+les cinq minutes : sa fraîcheur reste exigée pour une nouvelle allocation ; sa
+simple expiration ne doit pas retirer un lot déjà acquis. Sa conservation vérifie
+la dernière décision serveur, l'identité, l'email confirmé et l'état actif. Une
+décision explicite de refus reste prise en compte. Le contrôle de nouvel achat
+Google reste celui déjà validé, sans modification du runtime ou des secrets.
+
+### Corrections effectuées
+
+- Lot mensuel ancré au calendrier, avec attribution immédiate dans la transaction
+  d'un changement d'abonnement vérifié ; Cron garde son rôle de rattrapage.
+- Conservation séparée des crédits disponibles, utilisés et indisponibles,
+  avec états disponible/suspendu/expiré/révoqué et journal des transitions.
+  Une interruption suspend le reliquat ; une réactivation éligible du même cycle
+  reprend uniquement ce reliquat. Les consommations ne sont jamais recréées.
+- Sérialisation par utilisateur ; le worker ignore temporairement un utilisateur
+  verrouillé plutôt que créer des interblocages entre comptes. Un trigger ciblé
+  ne synchronise pas tous les autres utilisateurs.
+- Report/expiration configurables existants conservés. Les sources Google,
+  Apple, Stripe et manuelles suivent le même cycle ; annuels/prépayés continuent
+  à recevoir leurs lots mensuels, sans double lot lors d'un chevauchement.
+- Migration historique prudente : dépenses et activations connues sont déduites.
+  Un historique multi-lots ambigu est marqué `recovery_review` et n'est pas
+  recrédité automatiquement ; sa consommation n'est pas présentée comme prouvée.
+- Espace Platinum : Boosts utilisés/restants, activation unitaire de 30 minutes,
+  Super Likes inclus/indépendants/total réellement utilisable, prochaine allocation,
+  rafraîchissement après achat et périodique. Aucun lancement simultané des quatre.
+- Toggle automatique/prépayé, tri 1/3/6/12 mois, sélection incompatible remise à
+  zéro, avertissement de bouquet inférieur/redondant. Prix Google, identifiants,
+  Base Plans et Offer Tokens conservés. Produits ponctuels séparés en quatre groupes.
+- Compteurs précis et progression sur les droits temporaires ; dates serveur
+  converties une seule fois en heure locale, formats français et régionaux.
+  Confirmation enrichie avec pays de résidence du Country Pass, mode et durée
+  de l'abonnement, sans modifier les règles géographiques.
+- Administration : recherche nom/email, filtres, identité, sandbox, statut stocké
+  distinct de sa validité et du bouquet effectif. Attribution à durée personnalisée,
+  motif serveur obligatoire et audit. Une fin d'attribution cible un seul ID manuel ;
+  les abonnements indépendants et promotions ne sont pas remplacés.
+- Historique financier : identité et nature événement/transaction explicites,
+  déduplication par fournisseur/commande, référence catalogue indicative séparée
+  du montant fournisseur. Sandbox et gratuité exclus du revenu ; un remboursement
+  partiel sans montant net vérifié n'est pas compté comme revenu intégral.
+
+La promotion officielle des trois mois VIP pour les 1 000 premiers comptes est
+inchangée. Le VIP `temporary_feature_test`, sa provenance et son expiration
+restent intacts. La seconde lecture confirme encore sa ligne inchangée depuis
+sa création. Les décisions de géographie et le moteur de paiement Stripe/Apple/
+Google n'ont pas été remplacés.
+
+### Vérifications et limites réelles
+
+- **60 tests Flutter**, dont le Toggle, les compteurs/dates, le détail Platinum
+  et les régressions des contrôleurs natifs/fournisseurs/promotion/contact.
+- **83 tests TypeScript existants** : aucune modification Edge nécessaire.
+- **278 assertions SQL** : 271 de fonctionnement/régression et 7 de migration
+  depuis des lots historiques ; migrations finales appliquées sur base locale.
+- Concurrence réelle SQL locale : 16 workers ; 16 applications Cron/RTDN vérifiées ;
+  12 activations du même identifiant ; activations distinctes limitées à quatre ;
+  cumul d'un Boost payé avec un Boost inclus sans chevauchement.
+- Audit distant en lecture seule : 15 preuves financières Google vérifiées avec
+  HTTP 200, 23 RTDN traités et deux remboursements traités. Ces preuves existaient
+  déjà ; aucun nouveau paiement ni appel de vérification d'achat déclenché ici.
+- La recette Google réelle est celle annoncée par l'utilisateur ; les nouveaux
+  comportements sont validés automatiquement en local, pas sur un nouvel APK.
+- Les reconstructions ambiguës nécessitent une revue administrative. Les sources
+  inconnues et les prix absents ne sont jamais inventés. Les tests ciblés ne
+  constituent pas une nouvelle recette exhaustive de toutes les fonctionnalités.
+
+L'analyse statique finale et la procédure opérationnelle figurent dans le guide.
+L'environnement Docker a manqué d'espace : disque virtuel porté à 20 Go et réserve
+ext4 abaissée de 5 % à 1 %, sans effacement. Le système de fichiers conserve sa
+capacité antérieure d'environ 15 Go ; une maintenance hors ligne de l'environnement
+local reste distincte de MapLov. Les données synthétiques restent uniquement
+sur les bases locales dédiées.
+
+### Fichiers de cette mission
+
+- Nouvelles migrations : `202612080001_platinum_cycle_repair.sql`,
+  `202612080002_billing_admin_final.sql`.
+- Nouveaux helpers : `lib/services/billing_time.dart`,
+  `lib/shared/widgets/billing_countdown.dart`.
+- Client modifié : `lib/app.dart`, `lib/services/billing_presentation.dart`,
+  `lib/services/maplov_repository.dart`, pages `google_play_plans_page.dart`,
+  `subscription_management_page.dart`, `purchase_status_page.dart` et
+  `admin_operations_page.dart`.
+- Tests : `test/billing_final_test.dart`, `supabase/tests/billing_final_test.sql`,
+  `platinum_legacy_repair_test.sql`, adaptations des tests maintenance/access et
+  `tool/test_billing_maintenance_concurrency.py`.
+- Opérations préparées : `supabase/maintenance/platinum_cycle_preflight_readonly.sql`,
+  `supabase/maintenance/pause_platinum_allocations.sql` ; deux rapports actualisés.
+
+**À livrer après autorisation :** les deux migrations puis le client. Aucune
+fonction Edge à redéployer pour cette mission : les corrections de droits sont
+installées par SQL et le moteur Edge existant les utilise déjà via ses RPC.
+Ne pas relancer les migrations ni les déploiements de décembre 2 déjà validés.
+Les commandes et le rollback sans suppression sont détaillés dans le guide.
 
 ## Déploiement autorisé du 2 décembre 2026
 

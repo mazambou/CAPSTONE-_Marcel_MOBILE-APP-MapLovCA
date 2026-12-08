@@ -1,11 +1,210 @@
 # Google Play Billing : préparation locale et recette
 
+## Complément 14 — Présentation Premium (locale)
+
+Les achats ponctuels précèdent les abonnements sur Android et dans le catalogue
+web/iOS existant. Leur sélection et leurs parcours indépendants sont conservés.
+Aucun produit Mode invisible ou Album secret n'a été ajouté : ces achats ne sont
+pas présents dans les catalogues existants.
+
+Les cartes Plus/VIP/Platinum affichent les avantages déjà configurés et les prix
+mensuel/annuel disponibles. Sur Android, les prix viennent de Google Play ; une
+économie exige des prix de même devise et de même mode, avec une différence
+positive. Les durées et le toggle automatique/prépayé sont affichés uniquement
+après ouverture de la carte. Le jeton et le produit natifs sélectionnés sont
+transmis au parcours existant, avec sa confirmation et ses contrôles serveur.
+Le premier clic sur une durée la sélectionne ; le second poursuit la confirmation.
+
+Le web/iOS regroupe uniquement Plus et VIP, seuls abonnements déjà disponibles
+auprès de ses fournisseurs. Les durées existantes sont conservées, les promotions
+Stripe restent appliquées ; le prépayé est indiqué indisponible. Aucun nouveau
+produit, paiement ou droit n'est créé. La commande de navigation invisible reste
+accessible. Les anciens comparatifs répétés sont remplacés par les cartes du
+catalogue, sans changer les fonctions de facturation.
+
+Validation : suite Flutter hors tests golden **288 tests réussis** ; après la
+finition des pictogrammes et quotas, **24 contrôles ciblés et rendus** réussis.
+Analyse statique des cinq fichiers concernés : aucun problème. Vérification
+visuelle FR sur mobile et grand écran, sans modification des références.
+
+Livraison : client Flutter uniquement. Aucune migration ni fonction Edge à
+redéployer. Aucun déploiement, commit/push, APK ou AAB généré pour ce complément ;
+l'APK précédent ne contient pas ces changements d'interface.
+
+## Déploiement autorisé — 8 décembre 2026
+
+À la demande explicite de déploiement, les migrations suivantes ont été appliquées
+au projet `heqkgexzlhdnmrkuikle` :
+
+- `202612080001_platinum_cycle_repair.sql`
+- `202612080002_billing_admin_final.sql`
+- `202612080003_discovery_verified_tiebreak.sql`
+
+Le dry-run final confirme : `Remote database is up to date.` Aucun changement
+Edge n'était en attente. Les comparaisons avant/après confirment la conservation
+intégrale des lignes d'abonnements, soldes, achats indépendants et promotion VIP,
+ainsi que des cinq tâches Cron. Le lot Platinum historique est suspendu pendant
+le retour au VIP ; les 4 Boosts et 30 Super Likes inutilisés restent conservés et
+indisponibles tant que les conditions Platinum ne sont pas réunies.
+
+La maintenance de 12:30 UTC a répondu HTTP 200 et s'est terminée sans erreur
+Google Play ou remboursement, sans nouvelle allocation Platinum. Les RPC
+d'administration et de maintenance conservent leurs protections d'accès.
+Les achats commerciaux restent désactivés ; le périmètre sandbox serveur est
+inchangé. Aucun secret, seuil promotionnel ou automatisme tiers modifié.
+
+### APK Android de recette livré
+
+- Package : `ca.maplov.app` ; version : `1.0.5+5`.
+- Fichier : `build/app/outputs/flutter-apk/maplov-1.0.5+5-billing-test-signed.apk`.
+- Taille : 95172242 octets ; architectures ARM64, ARMv7 et x86_64.
+- Signature APK v2 vérifiée et certificat comparé à la clé Android existante.
+- SHA-256 APK : `e2e3f48c703ecd262d98b7e1cdaa5b0dde8acb9e9792b7d4c54441717c3977bf`.
+- SHA-256 certificat : `90e376a4090e2cc17ee79a8ce67cc36d736d2f2b4acb783a767c5d172ef581fa`.
+- Les 99 sources Dart compilées correspondent aux fichiers locaux actuels.
+- Mode Billing Test activé pour `heqkgexzlhdnmrkuikle`, autorisations sandbox
+  contrôlées côté serveur, achats commerciaux toujours désactivés.
+
+La compilation a utilisé une copie temporaire hors iCloud. Le plugin de
+`integration_test`, réservé aux tests, a été exclu des dépendances de cette
+copie uniquement pour éviter son enregistrement incorrect dans la release.
+Les sources et dépendances de travail du dépôt sont préservées. Aucun AAB
+recompilé, aucun commit/push et aucune publication Google Play.
+
+Les mentions « préparation locale » ci-dessous décrivent les phases historiques
+précédant ce déploiement. Aucun commit/push ni publication Google Play effectué.
+La publication du client web reste liée au commit et au pipeline Cloudflare du
+propriétaire du dépôt.
+
 Le catalogue Android comprend 24 forfaits et 10 achats ponctuels. Mission 2 ajoute
 les allocations Platinum, les remboursements manqués et la maintenance serveur,
 tous préparés localement, avec les tâches désactivées par défaut. Aucune
 commercialisation ni opération de production n'est autorisée par ce document.
 Voir le [rapport de validation](../MAPLOV_GOOGLE_PLAY_BILLING_IMPLEMENTATION_REPORT.md).
 Stripe conserve son catalogue et ses interrupteurs existants.
+
+## Complément 13 — livraison Discovery préparée
+
+La migration locale `202612080003_discovery_verified_tiebreak.sql` complète les
+migrations 0001/0002 en attente ; aucune n'est appliquée à distance pendant ce
+complément. Le prochain dry-run autorisé doit donc présenter ces trois fichiers,
+sauf si d'autres changements ont été autorisés entre-temps.
+
+Aucun déploiement Edge n'est nécessaire. Livrer ensuite le client pour le popup
+FR/EN. Les profils déjà vérifiés sont exempts ; le choix de vérifier utilise le
+parcours existant, le choix d'ignorer conserve la navigation normale.
+
+Les recherches fraîches utilisent le nouveau départage serveur, après toutes
+les priorités existantes. Les listes déjà paginées conservent leur ancien ordre
+jusqu'au prochain rafraîchissement. Les filtres, droits et limites 20–40 ne changent
+pas. Les tests parcourent 44 profils en plusieurs pages, avec chaque protocole.
+
+Pour un rollback éventuel, préparer une migration compensatoire rétablissant le
+moteur précédent et rafraîchir les listes clientes ; ne supprimer ni profil ni
+donnée de vérification. La procédure de pause des allocations Platinum ci-dessous
+ne concerne pas ce changement de classement.
+
+Validation de ce complément : 12 tests Flutter ciblés, 25 assertions Discovery,
+283 assertions SQL de régression au total, analyse statique sans problème.
+
+## Mission finale — préparation du 8 décembre 2026
+
+Statut : **corrections locales, pas de livraison autorisée**. Les déploiements
+historiques plus bas ne concernent pas cette mission.
+
+L'anomalie Platinum est confirmée côté base : le premier lot créé le 7 décembre
+à 22:20 expirait à 22:23 malgré les renouvellements jusqu'à 22:53. Les crédits
+étaient retirés à 22:25, puis l'unicité mensuelle bloquait leur récupération.
+Voir le rapport pour les preuves et les champs concernés.
+
+### Éléments nouveaux uniquement
+
+1. `202612080001_platinum_cycle_repair.sql` : cycles, disponibilité effective,
+   suspension/réactivation du reliquat, consommation et audit séparés, attribution
+   immédiate et rattrapage Cron, reprise prudente des anciens lots.
+2. `202612080002_billing_admin_final.sql` : vues administratives protégées,
+   identité/recherche/statut effectif, attributions indépendantes auditées à durée
+   personnalisée, historique financier sans double comptage.
+3. Client Flutter : espace Platinum, Toggle et groupes, avertissements, durée
+   restante précise/progression, dates localisées et confirmations enrichies.
+
+Aucun secret à ajouter, aucune activation commerciale, aucun nouveau Cron.
+**Aucun déploiement Edge nécessaire** : aucun de leurs fichiers n'a changé.
+Les identifiants des produits et offres Google et la sélection de pays existante
+restent intacts. La publication du client est indépendante de ces migrations.
+
+### Vérification avant autorisation
+
+Exécuter en lecture seule `supabase/maintenance/platinum_cycle_preflight_readonly.sql`
+dans une session SQL administrateur. Examiner les lots multiples et les dépenses
+historiques : les cas ambigus resteront bloqués pour revue, sans recrédit arbitraire.
+Comparer les lignes VIP administratives/promotionnelles et les crédits indépendants
+avant/après. À ce jour le compte audité est revenu au VIP ; le solde de production
+est resté à 34 pendant cette mission. Aucune réparation distante n'a été faite.
+
+Commandes préparées, **non exécutées ici** :
+
+```sh
+cat supabase/.temp/project-ref
+supabase migration list --linked
+supabase db push --linked --dry-run
+# Après revue et autorisation, seulement les deux migrations 202612080001/0002 :
+supabase db push --linked
+```
+
+Le projet attendu est `heqkgexzlhdnmrkuikle`. Stopper si le dry-run annonce d'autres
+migrations inattendues. Si le CLI exige des variables de configuration locales,
+réutiliser la procédure locale existante ; ne pas pousser la configuration Auth
+ou modifier les secrets pour lancer une migration. Ne compiler ni publier le
+client avant l'autorisation distincte prévue par la mission.
+
+Après livraison SQL autorisée : vérifier le Cron existant, les réponses HTTP et
+les lots, puis une souscription/renouvellement de recette avec un testeur autorisé.
+Le changement doit rendre 30 crédits inclus effectivement utilisables, additionnés
+au solde indépendant ; une reprise dans le même cycle ne récupère pas les unités
+consommées. Les Boosts restent activés individuellement pour 30 minutes.
+
+### Rollback sans suppression
+
+En cas de problème, revenir au client stable. Ne supprimer ni lots, événements,
+consommations, crédits achetés ou lignes de migration. L'ancien expireur ne doit
+pas être réinstallé : il recréerait précisément l'anomalie observée.
+
+Pour suspendre seulement les nouvelles allocations et l'attribution immédiate,
+préparer une session SQL de production approuvée. L'opt-in ci-dessous est
+obligatoire, puis exécuter `supabase/maintenance/pause_platinum_allocations.sql`
+dans **la même session** :
+
+```sql
+SET maplov.allow_platinum_pause = 'on';
+-- Exécuter ensuite le contenu du fichier pause_platinum_allocations.sql.
+```
+
+Alternative psql avec un service de connexion déjà configuré et protégé :
+
+```sh
+psql 'service=maplov-prod' -v ON_ERROR_STOP=1 \
+  -c "SET maplov.allow_platinum_pause = 'on'" \
+  -f supabase/maintenance/pause_platinum_allocations.sql
+```
+
+Aucun secret ne doit apparaître dans cette commande. Ce rollback conserve les
+files de remboursements et les autres automatisations ; il gèle les allocations,
+sans annuler les crédits déjà acquis. La reprise nécessite une migration
+compensatoire rétablissant le wrapper validé et le trigger. Ne pas rejouer les
+fichiers complets 0001/0002 sur un schéma déjà migré.
+
+### Validation effectuée
+
+60 tests Flutter, 83 tests TypeScript, 278 assertions SQL et cinq scénarios de
+concurrence passent. L'analyse statique finale ne signale aucun problème.
+Les tests SQL utilisent des bases Docker dédiées ; les sept tests de reprise
+historique installent la nouvelle migration sur des fixtures préexistantes.
+Les autres scénarios SQL sont transactionnels avec rollback.
+
+Ces résultats ne prétendent pas remplacer une nouvelle recette sur téléphone.
+La recette Play précédemment réussie est celle rapportée par l'utilisateur.
+Aucun APK/AAB ni paiement nouveau n'a été produit pendant ces corrections.
 
 ## Corrections après le premier achat sandbox — 2 décembre 2026
 

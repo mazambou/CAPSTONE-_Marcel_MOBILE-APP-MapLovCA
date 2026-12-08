@@ -4,6 +4,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:maplove/app.dart';
+import 'package:maplove/config/commercial_catalog.dart';
 import 'package:maplove/config/supabase_config.dart';
 import 'package:maplove/routes/app_routes.dart';
 import 'package:maplove/services/auth_service.dart';
@@ -743,6 +744,12 @@ void main() {
     await tester.tap(find.byKey(const Key('profile_setup_continue')));
     await tester.pumpAndSettle();
 
+    expect(
+      find.byKey(const Key('unverified_discovery_visibility_dialog')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const Key('unverified_visibility_skip')));
+    await tester.pumpAndSettle();
     expect(find.byType(PreferencesScreen), findsOneWidget);
     expect(
       find.text('A real profile photo is required before you can continue.'),
@@ -2283,50 +2290,46 @@ void main() {
   });
 
   testWidgets(
-    'legacy iOS premium comparison renders Free, Plus and the consolidated VIP',
+    'iOS premium groups durations after one-time products and preserves checkout',
     (tester) async {
       tester.view.physicalSize = const Size(1024, 1536);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-
       await tester.pumpWidget(const MaterialApp(home: PremiumScreen()));
       await tester.pumpAndSettle();
-
-      expect(find.text('Upgrade to Premium'), findsOneWidget);
-      expect(find.text('FREE'), findsOneWidget);
-      expect(find.text('PREMIUM\nPLUS'), findsOneWidget);
-      expect(find.text('PREMIUM\nVIP'), findsOneWidget);
-      expect(find.text('PREMIUM\nELITE'), findsNothing);
+      expect(find.byType(PremiumMembershipCard), findsNWidgets(2));
+      expect(find.byType(SegmentedButton<CommercialRenewal>), findsNothing);
       for (final product in ExternalPaymentProduct.values) {
-        expect(find.byKey(Key('store_product_${product.id}')), findsOneWidget);
+        expect(
+          find.byKey(Key('store_product_${product.id}')),
+          product.isSubscription ? findsNothing : findsOneWidget,
+        );
       }
-      expect(find.text('KING'), findsOneWidget);
-      expect(find.text('Invisible navigation in Discover'), findsOneWidget);
-      expect(find.text(r'CAD $12.99'), findsOneWidget);
-      expect(find.text(r'CAD $19.99'), findsOneWidget);
-      expect(find.text(r'Save $55.89 (36%)'), findsOneWidget);
-      expect(find.text(r'Save $89.89 (37%)'), findsOneWidget);
-      expect(find.text('🏆 MOST POPULAR'), findsOneWidget);
-      expect(find.text('⭐ BEST VALUE'), findsOneWidget);
-      expect(find.text(r'Only CAD $8.33 / month'), findsOneWidget);
-      expect(find.text(r'Only CAD $12.50 / month'), findsOneWidget);
-      expect(find.textContaining('Prix affiché par Stripe'), findsNothing);
-      expect(find.textContaining('À partir de'), findsNothing);
-      expect(find.text(r'CAD $2.99'), findsNWidgets(3));
-      expect(find.text(r'CAD $4.99'), findsNWidgets(2));
-      expect(find.text(r'CAD $6.99'), findsNWidgets(2));
-      expect(find.text(r'CAD $7.99'), findsOneWidget);
-      expect(find.text(r'CAD $9.99'), findsOneWidget);
-      expect(find.text(r'CAD $11.99'), findsOneWidget);
-      expect(find.text(r'Pack de 30 • 0,40 $ par Super Like.'), findsOneWidget);
-      expect(find.text('0 Super Likes disponibles'), findsOneWidget);
-      expect(find.text('Aucun Boost actif'), findsOneWidget);
+      expect(
+        find.byKey(const Key('vip_invisible_mode_control')),
+        findsOneWidget,
+      );
+      final plus = find.byKey(const Key('store_membership_plus'));
+      await tester.ensureVisible(plus);
+      final choosePlus = find.descendant(
+        of: plus,
+        matching: find.byType(FilledButton),
+      );
+      await tester.ensureVisible(choosePlus);
+      await tester.pumpAndSettle();
+      await tester.tap(choosePlus);
+      await tester.pumpAndSettle();
+      expect(find.byType(SegmentedButton<CommercialRenewal>), findsOneWidget);
       await tester.tap(
         find.byKey(const Key('store_product_maplov_plus_monthly')),
       );
+      await tester.pump();
+      await tester.ensureVisible(
+        find.byKey(const Key('store_configure_continue')),
+      );
+      await tester.tap(find.byKey(const Key('store_configure_continue')));
       await tester.pumpAndSettle();
-      expect(find.text('MapLov Plus monthly'), findsWidgets);
       expect(find.text('What you get'), findsOneWidget);
       expect(
         find.text('See who liked and viewed your profile'),

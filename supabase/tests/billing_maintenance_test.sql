@@ -1,5 +1,7 @@
 -- Dedicated local test DB only. All fabricated fixtures are rolled back.
 begin;
+-- Exercise delayed Cron recovery independently; immediate RTDN grants are covered in billing_final_test.sql.
+alter table public.subscriptions disable trigger sync_platinum_subscription;
 create extension if not exists pgtap with schema extensions;
 select no_plan();
 select set_config('request.jwt.claims','{"role":"service_role"}',true);
@@ -27,7 +29,7 @@ values('00000000-0000-4000-8000-000000007109','vip','manual','active',now(),now(
 
 select is((public.allocate_platinum_monthly_benefits()->>'granted')::integer,8,
   'All four durations, renewing and prepaid, receive their first monthly grant');
-select is((select count(*)::integer from private.platinum_monthly_allocations where boosts_remaining=4 and super_likes_remaining=30),8,
+select is((select count(*)::integer from private.platinum_monthly_allocations where boosts_remaining=4 and super_likes_remaining=30 and user_id::text like '00000000-0000-4000-8000-0000000071%'),8,
   'Each grant contains four Boost credits and exactly thirty Super Likes');
 select is((public.allocate_platinum_monthly_benefits()->>'granted')::integer,0,'Repeated worker invocation cannot allocate twice');
 select is((select super_likes_balance::integer from public.user_consumable_balances where user_id='00000000-0000-4000-8000-000000007101'),30,

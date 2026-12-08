@@ -1,4 +1,5 @@
 {
   "java.compile.nullAnalysis.mode": "automatic",
-  "java.configuration.updateBuildConfiguration": "interactive"
+  "java.configuration.updateBuildConfiguration": "interactive",
+  "cmake.sourceDirectory": "/Users/azambou/Desktop/Trios/MAPLOVE/CAPSTONE/CAPSTONE-_Marcel_MOBILE-APP-MapLovCA/linux"
 }

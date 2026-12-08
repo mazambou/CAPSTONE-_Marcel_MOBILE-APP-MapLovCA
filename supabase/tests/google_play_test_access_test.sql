@@ -65,7 +65,8 @@ select is((select purchase_id is null from private.google_play_purchases where p
 
 select public.apply_google_play_purchase(pg_temp.access_snapshot('platinum','maplov_platinum'),
   '00000000-0000-4000-8000-000000008101',true,false,'billing-access-1@maplov.test');
-select is((public.allocate_platinum_monthly_benefits()->>'granted')::integer,1,'A freshly authorized test membership receives its first monthly lot');
+select is((select count(*)::integer from private.platinum_monthly_allocations where user_id='00000000-0000-4000-8000-000000008101'),1,'A freshly authorized test membership receives its first monthly lot immediately');
+select is((public.allocate_platinum_monthly_benefits()->>'granted')::integer,0,'Cron does not duplicate the already committed monthly lot');
 create temporary table initial_period as select current_period_end from public.subscriptions
   where id=(select subscription_id from private.google_play_purchases where purchase_token='platinum');
 select public.apply_google_play_purchase(pg_temp.access_snapshot('platinum','maplov_platinum')||jsonb_build_object('periodEnd',now()+interval '2 years'),null,false,false);

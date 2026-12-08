@@ -5,10 +5,8 @@ String _adminShortId(Object? value) {
   return text.length > 12 ? '${text.substring(0, 8)}…' : text;
 }
 
-String _adminDate(Object? value) {
-  final parsed = DateTime.tryParse(value?.toString() ?? '');
-  return parsed == null ? '—' : DateFormat.yMMMd().format(parsed.toLocal());
-}
+String _adminDate(Object? value) =>
+    formatBillingDate(value, LocaleService.instance.locale.toLanguageTag());
 
 class AdminProfilesScreen extends StatefulWidget {
   const AdminProfilesScreen({super.key});
@@ -241,66 +239,226 @@ class AdminSubscriptionsScreen extends StatefulWidget {
 
 class _AdminSubscriptionsScreenState extends State<AdminSubscriptionsScreen> {
   late Future<List<Map<String, dynamic>>> _items;
-
+  String _search = '', _tier = '', _status = '', _provider = '';
   @override
   void initState() {
     super.initState();
     _reload();
   }
 
-  void _reload() => _items = MapLovRepository.instance.adminSubscriptions();
+  void _reload() =>
+      _items = MapLovRepository.instance.adminSubscriptions(search: _search);
 
   Future<void> _change(Map<String, dynamic> item, String tier) async {
-    await MapLovRepository.instance.setManualSubscription(
-      item['user_id'] as String,
-      tier,
-      active: tier != 'free',
-      reason: 'Administrator dashboard adjustment',
+    final fr = Localizations.localeOf(context).languageCode == 'fr';
+    final duration = TextEditingController(text: '30');
+    final reason = TextEditingController();
+    String? error;
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => AlertDialog(
+          title: Text(
+            tier == 'free'
+                ? (fr
+                      ? 'Terminer cette attribution uniquement'
+                      : 'End only this grant')
+                : '${fr ? 'Attribuer' : 'Grant'} $tier',
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('${item['display_name'] ?? ''} · ${item['email'] ?? ''}'),
+              if (tier != 'free')
+                TextField(
+                  controller: duration,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: InputDecoration(
+                    labelText: fr ? 'Durée en jours' : 'Duration in days',
+                  ),
+                ),
+              TextField(
+                controller: reason,
+                maxLength: 1000,
+                decoration: InputDecoration(
+                  labelText: fr ? 'Motif obligatoire' : 'Required reason',
+                ),
+              ),
+              if (error != null)
+                Text(error!, style: const TextStyle(color: AppColors.error)),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(fr ? 'Annuler' : 'Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final days = double.tryParse(
+                  duration.text.replaceAll(',', '.'),
+                );
+                if (reason.text.trim().length < 5 ||
+                    (tier != 'free' &&
+                        (days == null || days <= 0 || days > 3650))) {
+                  update(
+                    () => error = fr
+                        ? 'Indiquez une durée valide et un motif précis.'
+                        : 'Enter a valid duration and a specific reason.',
+                  );
+                  return;
+                }
+                Navigator.pop(ctx, true);
+              },
+              child: Text(fr ? 'Confirmer' : 'Confirm'),
+            ),
+          ],
+        ),
+      ),
     );
-    if (mounted) setState(_reload);
+    if (saved == true) {
+      try {
+        await MapLovRepository.instance.grantBillingSubscription(
+          item['user_id'] as String,
+          tier,
+          expiresAt: DateTime.now().add(
+            Duration(
+              minutes:
+                  ((double.tryParse(duration.text.replaceAll(',', '.')) ?? 30) *
+                          1440)
+                      .round(),
+            ),
+          ),
+          reason: reason.text.trim(),
+          targetId: tier == 'free' ? item['id'] as String : null,
+        );
+        if (mounted) setState(_reload);
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                fr
+                    ? 'Modification refusée ou indisponible.'
+                    : 'Change refused or unavailable.',
+              ),
+            ),
+          );
+        }
+      }
+    }
+    duration.dispose();
+    reason.dispose();
   }
 
+  Widget _filter(
+    String label,
+    List<String> values,
+    String selected,
+    ValueChanged<String> change,
+  ) => DropdownButton<String>(
+    value: selected,
+    items: [
+      DropdownMenuItem(value: '', child: Text(label)),
+      for (final v in values) DropdownMenuItem(value: v, child: Text(v)),
+    ],
+    onChanged: (v) => setState(() => change(v ?? '')),
+  );
   @override
-  Widget build(BuildContext context) => _AppPage(
-    title: 'Subscriptions',
-    children: [
-      const Text(
-        'Store subscriptions remain controlled by Apple or Google. Manual grants last 30 days.',
-      ),
-      _AdminFutureList(
-        future: _items,
-        empty: 'No subscription records.',
-        builder: (item) => Card(
-          child: ListTile(
-            leading: const Icon(Icons.workspace_premium_outlined),
-            title: Text(
-              '${(item['tier'] ?? 'free').toString().toUpperCase()} • ${billingStatus(item['status']?.toString(), Localizations.localeOf(context).languageCode == 'fr')}',
+  Widget build(BuildContext context) {
+    final fr = Localizations.localeOf(context).languageCode == 'fr';
+    return _AppPage(
+      title: fr ? 'Abonnements' : 'Subscriptions',
+      children: [
+        TextField(
+          decoration: InputDecoration(
+            prefixIcon: const Icon(Icons.search),
+            labelText: fr
+                ? 'Rechercher un nom ou un email, puis valider'
+                : 'Search name or email, then submit',
+          ),
+          onSubmitted: (value) => setState(() {
+            _search = value;
+            _reload();
+          }),
+        ),
+        Wrap(
+          spacing: 16,
+          children: [
+            _filter(
+              fr ? 'Tous les bouquets' : 'All plans',
+              ['plus', 'vip', 'platinum'],
+              _tier,
+              (v) => _tier = v,
             ),
-            subtitle: Text(
-              '${_adminSubscriptionOrigin(item, Localizations.localeOf(context).languageCode == 'fr')} • ${_adminShortId(item['user_id'])}\n'
-              'Ends ${_adminDate(item['current_period_end'])}',
+            _filter(
+              fr ? 'Tous les statuts' : 'All statuses',
+              ['active', 'cancelled', 'expired', 'refunded', 'past_due'],
+              _status,
+              (v) => _status = v,
             ),
-            isThreeLine: true,
-            trailing: PopupMenuButton<String>(
-              onSelected: (value) => _change(item, value),
-              itemBuilder: (_) => const [
-                PopupMenuItem(
-                  value: 'plus',
-                  child: Text('Grant Plus (30 days)'),
-                ),
-                PopupMenuItem(value: 'vip', child: Text('Grant VIP (30 days)')),
-                PopupMenuItem(
-                  value: 'platinum',
-                  child: Text('Grant Platinum (30 days)'),
-                ),
-                PopupMenuItem(value: 'free', child: Text('End manual access')),
-              ],
+            _filter(
+              fr ? 'Tous les fournisseurs' : 'All providers',
+              ['google', 'stripe', 'apple', 'manual', 'paypal', 'flutterwave'],
+              _provider,
+              (v) => _provider = v,
+            ),
+          ],
+        ),
+        _AdminFutureList(
+          future: _items.then(
+            (rows) => rows
+                .where(
+                  (r) =>
+                      (_tier.isEmpty || r['tier'] == _tier) &&
+                      (_status.isEmpty || r['status'] == _status) &&
+                      (_provider.isEmpty || r['provider'] == _provider),
+                )
+                .toList(),
+          ),
+          empty: fr
+              ? 'Aucun abonnement correspondant.'
+              : 'No matching subscriptions.',
+          builder: (item) => Card(
+            child: ListTile(
+              leading: const Icon(Icons.workspace_premium_outlined),
+              title: Text(
+                '${item['display_name'] ?? '—'} · ${item['email'] ?? ''}',
+              ),
+              subtitle: Text(
+                '${(item['tier'] ?? '').toString().toUpperCase()} · ${billingStatus(item['status']?.toString(), fr)} · ${item['environment'] ?? ''}\n'
+                '${_adminSubscriptionOrigin(item, fr)} · ${fr ? 'Droit encore valide' : 'Source still valid'} : ${item['effective'] == true ? (fr ? 'Oui' : 'Yes') : (fr ? 'Non' : 'No')}\n'
+                '${fr ? 'Bouquet effectif' : 'Effective plan'} : ${(item['effective_tier'] ?? '').toString().toUpperCase()}\n'
+                '${fr ? 'Statut enregistré' : 'Recorded status'} : ${billingStatus(item['recorded_status']?.toString(), fr)}\n'
+                '${fr ? 'Expiration' : 'Expiry'} : ${formatBillingDate(item['current_period_end'], Localizations.localeOf(context).toLanguageTag())}',
+              ),
+              trailing: PopupMenuButton<String>(
+                onSelected: (v) => _change(item, v),
+                itemBuilder: (_) => [
+                  for (final t in ['plus', 'vip', 'platinum'])
+                    PopupMenuItem(
+                      value: t,
+                      child: Text('${fr ? 'Attribuer' : 'Grant'} $t'),
+                    ),
+                  if (item['provider'] == 'manual' &&
+                      _adminSubscriptionOrigin(item, fr) !=
+                          (fr ? 'Offre de bienvenue' : 'Welcome offer'))
+                    PopupMenuItem(
+                      value: 'free',
+                      child: Text(
+                        fr ? 'Terminer cette attribution' : 'End this grant',
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         ),
-      ),
-    ],
-  );
+      ],
+    );
+  }
 }
 
 String _adminSubscriptionOrigin(Map<String, dynamic> item, bool french) {
@@ -406,6 +564,18 @@ class BillingTransactionCard extends StatelessWidget {
                 ),
               ],
             ),
+            if (item['display_name'] != null || item['email'] != null)
+              Text('${item['display_name'] ?? ''} · ${item['email'] ?? ''}'),
+            if (item['record_kind'] == 'historical_event' && !grant)
+              Text(
+                fr
+                    ? 'Événement historique · Ne constitue pas un nouveau paiement'
+                    : 'Historical event · Not a new payment',
+              ),
+            if (!grant && product.offer?.tier == null && product.offer != null)
+              Text(
+                '${fr ? 'Référence catalogue indicative' : 'Indicative catalogue reference'} : ${NumberFormat.currency(locale: locale.toLanguageTag(), name: 'CAD').format(product.offer!.cadMinor / 100)}',
+              ),
             if (test)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 6),
@@ -447,11 +617,11 @@ class BillingTransactionCard extends StatelessWidget {
               ),
             if (date != null)
               Text(
-                '${fr ? 'Date' : 'Date'} : ${DateFormat.yMMMd(locale.toLanguageTag()).add_Hm().format(date.toLocal())}',
+                '${fr ? 'Date' : 'Date'} : ${formatBillingDate(date, locale.toLanguageTag())}',
               ),
             if (expiry != null)
               Text(
-                '${fr ? 'Expire le' : 'Expires on'} ${DateFormat.yMMMd(locale.toLanguageTag()).add_Hm().format(expiry.toLocal())}',
+                '${fr ? 'Expire le' : 'Expires on'} ${formatBillingDate(expiry, locale.toLanguageTag())}',
               ),
             Text(
               '${fr ? 'Fournisseur' : 'Provider'} : ${billingProvider(item['provider']?.toString(), fr)}',
@@ -646,8 +816,18 @@ class _BillingMaintenancePanelState extends State<_BillingMaintenancePanel> {
                             'Début : ${_adminDate(row['starts_at'])}',
                           if (row['ends_at'] != null)
                             'Fin : ${_adminDate(row['ends_at'])}',
+                          if (row['voided_at'] != null)
+                            '${Localizations.localeOf(context).languageCode == 'fr' ? 'Remboursé le' : 'Refunded on'} : ${_adminDate(row['voided_at'])}',
+                          if (row['received_at'] != null)
+                            '${Localizations.localeOf(context).languageCode == 'fr' ? 'Reçu le' : 'Received on'} : ${_adminDate(row['received_at'])}',
+                          if (row['started_at'] != null)
+                            '${Localizations.localeOf(context).languageCode == 'fr' ? 'Exécution' : 'Run'} : ${_adminDate(row['started_at'])}',
                           if (row['boosts_remaining'] != null)
-                            'Boosts : ${row['boosts_remaining']} • Super Likes : ${row['super_likes_remaining']}',
+                            'Boosts : ${row['boosts_remaining']} / ${row['boosts_granted'] ?? 4} • Super Likes : ${row['super_likes_remaining']} / ${row['super_likes_granted'] ?? 30} • ${billingStatus(row['state']?.toString(), Localizations.localeOf(context).languageCode == 'fr')}',
+                          if (row['boosts_used'] != null)
+                            '${row['display_name'] ?? ''} ${row['email'] ?? ''} • Utilisés : ${row['boosts_used']} Boosts / ${row['super_likes_used'] ?? (Localizations.localeOf(context).languageCode == 'fr' ? 'à vérifier' : 'to review')} Super Likes • Indisponibles : ${row['boosts_unavailable']} / ${row['super_likes_unavailable']}',
+                          if (row['recovery_review'] == true)
+                            'Historique à vérifier avant toute récupération',
                           if (row['attempts'] != null ||
                               row['finalization_attempts'] != null)
                             'Tentatives : ${row['attempts'] ?? row['finalization_attempts']}',

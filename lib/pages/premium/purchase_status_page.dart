@@ -189,11 +189,25 @@ class PurchaseConfirmationDetails extends StatelessWidget {
               '${french ? 'Durée' : 'Duration'} : ${billingDuration(summary.durationSeconds!, french)}',
             ),
           ),
+        if (summary.country != null)
+          Text(
+            '${french ? 'Pays de résidence' : 'Country of residence'} : ${summary.country}',
+          ),
+        if (summary.months != null)
+          Text('${summary.months} ${french ? 'mois' : 'month(s)'}'),
+        if (summary.autoRenew != null)
+          Text(
+            summary.autoRenew!
+                ? (french ? 'Renouvellement automatique' : 'Automatic renewal')
+                : (french
+                      ? 'Prépayé · Sans renouvellement automatique'
+                      : 'Prepaid · No automatic renewal'),
+          ),
         if (summary.expiresAt != null)
           Padding(
             padding: const EdgeInsets.only(top: 10),
             child: Text(
-              '${french ? 'Expire le' : 'Expires on'} ${DateFormat.yMMMd(locale.toLanguageTag()).add_Hm().format(summary.expiresAt!.toLocal())}',
+              '${french ? 'Expire le' : 'Expires on'} ${formatBillingDate(summary.expiresAt, locale.toLanguageTag())}',
             ),
           ),
         if (loadFailed)

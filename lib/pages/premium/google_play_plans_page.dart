@@ -1,13 +1,17 @@
 part of '../../app.dart';
 
 class GooglePlayPlansScreen extends StatefulWidget {
-  const GooglePlayPlansScreen({super.key});
+  const GooglePlayPlansScreen({super.key, this.controller});
+  final NativeBillingController? controller;
   @override
   State<GooglePlayPlansScreen> createState() => _GooglePlayPlansScreenState();
 }
 
 class _GooglePlayPlansScreenState extends State<GooglePlayPlansScreen> {
   String? _selectedId;
+  bool _purchasePending = false;
+  NativeBillingController get _billing =>
+      widget.controller ?? PurchaseService.instance;
   final _subscription = MapLovRepository.instance.subscriptionInfo();
 
   String _offerTitle(NativeStoreOffer item, bool fr) {
@@ -23,7 +27,9 @@ class _GooglePlayPlansScreenState extends State<GooglePlayPlansScreen> {
     if (item.offer.quantity != null) {
       return '${item.offer.quantity} Super Likes';
     }
-    return '${product.label(fr)} · ${billingDuration(item.offer.durationSeconds!, fr)}';
+    final duration = item.offer.durationSeconds;
+    if (duration == null) return item.details.title;
+    return '${product.label(fr)} · ${billingDuration(duration, fr)}';
   }
 
   String _price(NativeStoreOffer offer) => NumberFormat.currency(
@@ -32,7 +38,24 @@ class _GooglePlayPlansScreenState extends State<GooglePlayPlansScreen> {
   ).format(offer.details.rawPrice);
 
   Future<void> _purchase(NativeStoreOffer offer) async {
+    if (_purchasePending ||
+        _billing.purchasing ||
+        !_billing.googlePurchasesEnabled) {
+      return;
+    }
+    setState(() => _purchasePending = true);
+    try {
+      await _confirmPurchase(offer);
+    } finally {
+      if (mounted) setState(() => _purchasePending = false);
+    }
+  }
+
+  Future<void> _confirmPurchase(NativeStoreOffer offer) async {
     final fr = Localizations.localeOf(context).languageCode == 'fr';
+    final current = await _subscription;
+    if (!mounted) return;
+    final redundant = billingOfferNeedsWarning(current.tier, offer.offer.tier);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -46,6 +69,13 @@ class _GooglePlayPlansScreenState extends State<GooglePlayPlansScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(_price(offer)),
+            if (redundant)
+              Text(
+                fr
+                    ? 'Ce forfait est inférieur ou redondant avec vos droits actuels. Il peut ne pas apporter d’avantage supplémentaire.'
+                    : 'This plan is lower than or overlaps your current benefits. It may add no additional benefits.',
+                style: const TextStyle(color: AppColors.warning),
+              ),
             Text(
               offer.offer.renewal == CommercialRenewal.automatic
                   ? (fr
@@ -70,17 +100,20 @@ class _GooglePlayPlansScreenState extends State<GooglePlayPlansScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
+            child: Text(fr ? 'Annuler' : 'Cancel'),
           ),
           FilledButton(
+            key: const Key('play_purchase_confirm'),
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Continue with Google Play'),
+            child: Text(
+              fr ? 'Continuer avec Google Play' : 'Continue with Google Play',
+            ),
           ),
         ],
       ),
     );
     if (confirmed != true || !mounted) return;
-    final launched = await PurchaseService.instance.buyGoogleOffer(offer);
+    final launched = await _billing.buyGoogleOffer(offer);
     if (!mounted) return;
     if (launched) {
       Navigator.push(
@@ -91,21 +124,169 @@ class _GooglePlayPlansScreenState extends State<GooglePlayPlansScreen> {
       );
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            PurchaseService.instance.error ?? 'The store is unavailable.',
-          ),
-        ),
+        SnackBar(content: Text(_billing.error ?? 'The store is unavailable.')),
       );
     }
   }
 
+  Widget _membershipCard(
+    CommercialTier tier,
+    List<NativeStoreOffer> offers,
+    bool fr,
+  ) {
+    final variants = offers.where((o) => o.offer.tier == tier).toList();
+    final primary =
+        variants
+            .where((o) => o.offer.renewal == CommercialRenewal.automatic)
+            .firstOrNull ??
+        variants.first;
+    final sameMode = variants.where(
+      (o) => o.offer.renewal == primary.offer.renewal,
+    );
+    final monthly = sameMode.where((o) => o.offer.months == 1).firstOrNull;
+    final yearly = sameMode.where((o) => o.offer.months == 12).firstOrNull;
+    String? saving;
+    if (monthly != null &&
+        yearly != null &&
+        monthly.details.currencyCode == yearly.details.currencyCode) {
+      final difference =
+          monthly.details.rawPrice * 12 - yearly.details.rawPrice;
+      if (difference > 0) {
+        final amount = NumberFormat.currency(
+          locale: Localizations.localeOf(context).toLanguageTag(),
+          name: yearly.details.currencyCode,
+        ).format(difference);
+        saving =
+            '${fr ? 'Économisez' : 'Save'} $amount (${(difference / (monthly.details.rawPrice * 12) * 100).floor()} %)';
+      }
+    }
+    return PremiumMembershipCard(
+      key: Key('play_membership_${tier.name}'),
+      tier: tier,
+      monthlyPrice: monthly == null ? null : _price(monthly),
+      yearlyPrice: yearly == null ? null : _price(yearly),
+      fallbackPrice: monthly == null && yearly == null
+          ? '${_price(primary)} · ${_offerTitle(primary, fr)}'
+          : null,
+      saving: saving,
+      onSelected: _billing.purchasing || _purchasePending
+          ? null
+          : () => unawaited(_configureMembership(tier)),
+    );
+  }
+
+  Future<void> _configureMembership(CommercialTier tier) async {
+    // Keep the store offer itself: never reconstruct a token from a tier or price.
+    final variants = _billing.googleOffers
+        .where((o) => o.offer.tier == tier)
+        .toList();
+    if (variants.isEmpty) return;
+    final fr = Localizations.localeOf(context).languageCode == 'fr';
+    final modes = [
+      CommercialRenewal.automatic,
+      CommercialRenewal.prepaid,
+    ].where((mode) => variants.any((o) => o.offer.renewal == mode)).toList();
+    var mode = modes.first;
+    NativeStoreOffer? selected;
+    final result = await showModalBottomSheet<NativeStoreOffer>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, update) {
+          final choices =
+              variants.where((o) => o.offer.renewal == mode).toList()
+                ..sort((a, b) => a.offer.months!.compareTo(b.offer.months!));
+          return FractionallySizedBox(
+            heightFactor: 0.85,
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: ListView(
+                children: [
+                  Text(
+                    tier == CommercialTier.plus
+                        ? 'Plus'
+                        : tier == CommercialTier.vip
+                        ? 'VIP'
+                        : 'Platinum',
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                  const SizedBox(height: 16),
+                  SegmentedButton<CommercialRenewal>(
+                    segments: [
+                      for (final value in modes)
+                        ButtonSegment(
+                          value: value,
+                          label: Text(
+                            value == CommercialRenewal.automatic
+                                ? (fr
+                                      ? 'Renouvellement automatique'
+                                      : 'Automatic renewal')
+                                : (fr ? 'Prépayé' : 'Prepaid'),
+                          ),
+                        ),
+                    ],
+                    selected: {mode},
+                    onSelectionChanged: (values) => update(() {
+                      mode = values.single;
+                      selected = null;
+                    }),
+                  ),
+                  const SizedBox(height: 12),
+                  for (final offer in choices)
+                    MapLovStoreOfferCard(
+                      key: Key('play_offer_${offer.offer.id}'),
+                      title: _offerTitle(offer, fr),
+                      subtitle: mode == CommercialRenewal.automatic
+                          ? (fr
+                                ? 'Renouvellement automatique'
+                                : 'Automatic renewal')
+                          : (fr ? 'Prépayé' : 'Prepaid'),
+                      price: _price(offer),
+                      kind: BillingProductKind.subscription,
+                      selected: selected?.offer.id == offer.offer.id,
+                      onSelected: () {
+                        if (selected?.offer.id == offer.offer.id &&
+                            _billing.googlePurchasesEnabled &&
+                            !_billing.purchasing) {
+                          Navigator.pop(sheetContext, offer);
+                        } else {
+                          update(() => selected = offer);
+                        }
+                      },
+                    ),
+                  const SizedBox(height: 12),
+                  FilledButton(
+                    key: const Key('play_configure_continue'),
+                    onPressed:
+                        selected == null ||
+                            !_billing.googlePurchasesEnabled ||
+                            _billing.purchasing
+                        ? null
+                        : () => Navigator.pop(sheetContext, selected),
+                    child: Text(
+                      fr
+                          ? 'Continuer avec Google Play'
+                          : 'Continue with Google Play',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    if (result != null && mounted) await _purchase(result);
+  }
+
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
-    animation: PurchaseService.instance,
+    animation: _billing,
     builder: (context, _) {
       final fr = Localizations.localeOf(context).languageCode == 'fr';
-      final billing = PurchaseService.instance;
+      final billing = _billing;
       final offers = billing.googleOffers;
       return _AppPage(
         title: fr
@@ -141,52 +322,54 @@ class _GooglePlayPlansScreenState extends State<GooglePlayPlansScreen> {
                   ? 'Aucune offre n’est actuellement disponible pour ce compte.'
                   : 'No store offers are available for this account yet.',
             ),
-          for (final tier in [
-            CommercialTier.plus,
-            CommercialTier.vip,
-            CommercialTier.platinum,
-            null,
-          ].where((tier) => offers.any((item) => item.offer.tier == tier))) ...[
-            const SizedBox(height: 16),
-            Text(
-              switch (tier) {
-                CommercialTier.plus => 'Plus',
-                CommercialTier.vip => 'VIP',
-                CommercialTier.platinum => 'Platinum',
-                _ =>
-                  fr
-                      ? 'Boosts, Pass et Super Likes'
-                      : 'Boosts, Passes and Super Likes',
-              },
-              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
-            ),
-            for (final offer in offers.where((item) => item.offer.tier == tier))
+          for (final kind in [
+            BillingProductKind.boost,
+            BillingProductKind.superLikes,
+            BillingProductKind.countryPass,
+            BillingProductKind.internationalPass,
+            BillingProductKind.unknown,
+          ])
+            for (final offer in offers.where(
+              (o) =>
+                  o.offer.tier == null &&
+                  BillingProductPresentation(o.offer.playProductId).kind ==
+                      kind,
+            ))
               MapLovStoreOfferCard(
                 key: Key('play_offer_${offer.offer.id}'),
                 selected: _selectedId == offer.offer.id,
-                kind: BillingProductPresentation(
-                  offer.offer.playProductId,
-                ).kind,
-                title:
-                    'MapLov - ${offer.offer.tier == null ? _offerTitle(offer, fr) : '${BillingProductPresentation(offer.offer.playProductId).label(fr)} · ${_offerTitle(offer, fr)}'}',
-                subtitle: switch (offer.offer.renewal) {
-                  CommercialRenewal.automatic =>
-                    fr ? 'Renouvellement automatique' : 'Automatic renewal',
-                  CommercialRenewal.prepaid => fr ? 'Prépayé' : 'Prepaid',
-                  CommercialRenewal.oneTime =>
-                    fr ? 'Achat ponctuel' : 'One-time purchase',
-                },
+                kind: kind,
+                title: _offerTitle(offer, fr),
+                subtitle: fr ? 'Achat ponctuel' : 'One-time purchase',
                 price: _price(offer),
-                onSelected: billing.purchasing
+                onSelected: billing.purchasing || _purchasePending
                     ? null
-                    : () => setState(() => _selectedId = offer.offer.id),
+                    : () {
+                        if (_selectedId == offer.offer.id) {
+                          unawaited(_purchase(offer));
+                        } else {
+                          setState(() => _selectedId = offer.offer.id);
+                        }
+                      },
               ),
+          if (offers.any((o) => o.offer.tier != null)) ...[
+            const SizedBox(height: 24),
+            Text(
+              fr ? 'Abonnements' : 'Memberships',
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            for (final tier in CommercialTier.values.where(
+              (t) => t != CommercialTier.free,
+            ))
+              if (offers.any((o) => o.offer.tier == tier))
+                _membershipCard(tier, offers, fr),
           ],
           const SizedBox(height: 12),
           FilledButton(
             onPressed:
                 !billing.googlePurchasesEnabled ||
                     billing.purchasing ||
+                    _purchasePending ||
                     _selectedId == null
                 ? null
                 : () {
@@ -195,15 +378,17 @@ class _GooglePlayPlansScreenState extends State<GooglePlayPlansScreen> {
                         .firstOrNull;
                     if (selected != null) unawaited(_purchase(selected));
                   },
-            child: const Text('Continue with Google Play'),
+            child: Text(
+              fr ? 'Continuer avec Google Play' : 'Continue with Google Play',
+            ),
           ),
           TextButton(
             onPressed: billing.purchasing ? null : billing.restore,
-            child: const Text('Restore purchases'),
+            child: Text(fr ? 'Restaurer les achats' : 'Restore purchases'),
           ),
           TextButton(
-            onPressed: billing.openSubscriptionManagement,
-            child: const Text('Manage subscription'),
+            onPressed: PurchaseService.instance.openSubscriptionManagement,
+            child: Text(fr ? 'Gérer l’abonnement' : 'Manage subscription'),
           ),
         ],
       );
@@ -220,6 +405,7 @@ class MapLovStoreOfferCard extends StatelessWidget {
     required this.kind,
     required this.selected,
     this.onSelected,
+    this.details,
   });
 
   final String title;
@@ -228,6 +414,7 @@ class MapLovStoreOfferCard extends StatelessWidget {
   final BillingProductKind kind;
   final bool selected;
   final VoidCallback? onSelected;
+  final Widget? details;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -314,6 +501,10 @@ class MapLovStoreOfferCard extends StatelessWidget {
                               color: AppColors.darkText,
                             ),
                           ),
+                          if (details != null) ...[
+                            const SizedBox(height: 6),
+                            details!,
+                          ],
                         ],
                       ),
                     ),
